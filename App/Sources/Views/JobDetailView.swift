@@ -18,6 +18,8 @@ struct JobDetailView: View {
     @State private var deletingMedia: JobMedia?
     @State private var editingClient = false
     @State private var pickingClient = false
+    @State private var pickingProperty = false
+    @State private var showMonthly = false
     @State private var showMerge = false
     @State private var showInvoice = false
     @State private var confirmDelete = false
@@ -61,6 +63,15 @@ struct JobDetailView: View {
                 // Emails can't be said reliably, so typing them stays possible, out of Dad's way.
                 Button { editingClient = true } label: { Label("Edit client details", systemImage: "person.text.rectangle") }
                 Button { showMerge = true } label: { Label("Combine with another job", systemImage: "arrow.triangle.merge") }
+                if job.client?.properties.isEmpty == false {
+                    Button { pickingProperty = true } label: { Label("Change property", systemImage: "building.2") }
+                }
+                if job.property?.billsMonthly == true, job.monthlyInvoice == nil {
+                    Button { job.ownInvoice.toggle(); try? context.save() } label: {
+                        Label(job.ownInvoice ? "Put on the monthly invoice" : "Give this job its own invoice",
+                              systemImage: job.ownInvoice ? "calendar" : "envelope")
+                    }
+                }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete job", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("More")
@@ -75,6 +86,10 @@ struct JobDetailView: View {
         .sheet(isPresented: $editingClient) { ClientEditor(job: job) }
         // A system pop-up, so it stays tidy with large text. Cancel undoes an accidental tap.
         .sheet(isPresented: $pickingClient) { ClientPickerView(job: job) }
+        .sheet(isPresented: $pickingProperty) { PropertyPickerView(job: job) }
+        .navigationDestination(isPresented: $showMonthly) {
+            if let property = job.property { MonthlyInvoiceView(property: property, month: monthlyMonth) }
+        }
         .sheet(isPresented: $showMerge) { MergePickerView(target: job) }
         .confirmationDialog(
             "Put it in Gmail anyway?",
@@ -180,6 +195,18 @@ extension JobDetailView {
                     .font(.body.weight(.medium))
                 }
                 .buttonStyle(FieldBoxStyle(tint: BoxColor.address))
+                if let property = job.property, !property.name.isEmpty {
+                    Label(property.name, systemImage: "building.2")
+                        .font(.body.weight(.medium))
+                }
+                if job.needsPropertyChoice {
+                    Button { pickingProperty = true } label: {
+                        Label("Which property was this? Tap to choose.", systemImage: "questionmark.circle.fill")
+                            .font(.title3.bold())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if let emails = job.client?.invoiceEmails, !emails.isEmpty {
                     Label(emails.joined(separator: ", "), systemImage: "envelope")
                         .font(.subheadline)
@@ -211,18 +238,27 @@ extension JobDetailView {
 
                 AddMediaButtons(job: job)
 
-                // The main action: straight into Gmail drafts, no extra page to go through.
-                ActionButton(title: job.latestInvoice == nil ? "Put invoice in Gmail" : "Update invoice in Gmail",
-                             systemImage: "paperplane.fill", kind: .primary, busy: updatingDraft) {
-                    Task { await startDraft() }
-                }
-                .disabled(job.items.isEmpty || updatingDraft)
+                if job.goesOnMonthlyInvoice {
+                    // Extra work at a monthly property is billed with that month's invoice.
+                    ActionButton(title: "On the \(MonthlyBilling.monthName(monthlyMonth)) invoice",
+                                 systemImage: "calendar", kind: .primary) { showMonthly = true }
+                    Text(monthlyInvoiceNote)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    // The main action: straight into Gmail drafts, no extra page to go through.
+                    ActionButton(title: job.latestInvoice == nil ? "Put invoice in Gmail" : "Update invoice in Gmail",
+                                 systemImage: "paperplane.fill", kind: .primary, busy: updatingDraft) {
+                        Task { await startDraft() }
+                    }
+                    .disabled(job.items.isEmpty || updatingDraft)
 
-                Button("See the invoice first") { showInvoice = true }
-                    .font(.body.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .padding(.top, 2)
-                    .disabled(job.items.isEmpty)
+                    Button("See the invoice first") { showInvoice = true }
+                        .font(.body.weight(.semibold))
+                        .buttonStyle(.borderless)
+                        .padding(.top, 2)
+                        .disabled(job.items.isEmpty)
+                }
             }
             .listRowInsets(EdgeInsets())
         }
@@ -320,6 +356,26 @@ extension JobDetailView {
         }
     }
 
+    /// Under the monthly invoice button: its number once made, otherwise the day it will be.
+    fileprivate var monthlyInvoiceNote: String {
+        if let invoice = job.monthlyInvoice, invoice.number > 0 {
+            return "Invoice #\(String(format: "%04d", invoice.number))"
+        }
+        return "Made on \(MonthlyBilling.billingDay(monthlyMonth).formatted(.dateTime.month(.wide).day()))"
+    }
+
+    /// The month whose invoice this job's work goes on.
+    fileprivate var monthlyMonth: Date {
+        if let month = job.monthlyInvoice?.month { return month }
+        guard let property = job.property else { return MonthlyBilling.monthStart(job.jobDate) }
+        // Late work from a month that's already billed goes on the next unbilled month.
+        var month = MonthlyBilling.monthStart(job.jobDate)
+        while let invoice = property.invoice(for: month), !invoice.gmailDraftID.isEmpty || invoice.skipped {
+            month = MonthlyBilling.monthEnd(month)
+        }
+        return month
+    }
+
     fileprivate func updateDraft() async {
         updatingDraft = true
         defer { updatingDraft = false }
@@ -349,8 +405,15 @@ struct LineItemRow: View {
             .padding(.vertical, 4)
         } label: {
             HStack {
-                Text(item.itemDescription.isEmpty ? "New item" : item.itemDescription)
-                    .font(.title3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.itemDescription.isEmpty ? "New item" : item.itemDescription)
+                        .font(.title3)
+                    if !item.unitLabel.isEmpty {
+                        Text(PropertyCatalog.heading(for: item.unitLabel))
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
                 if item.unitPriceCents == nil {
                     Text("Price?")

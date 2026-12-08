@@ -16,6 +16,16 @@ struct LineItemEditor: View {
                     TextField("Description", text: $item.itemDescription, axis: .vertical)
                         .font(.title3)
                 }
+                if !unitChoices.isEmpty {
+                    Section("Which unit") {
+                        Picker("Which unit", selection: $item.unitLabel) {
+                            Text(InvoiceDocument.wholeProperty).tag("")
+                            ForEach(unitChoices, id: \.self) { Text(PropertyCatalog.heading(for: $0)).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.title3)
+                    }
+                }
                 Section("Details (shown under the item)") {
                     TextField("Optional", text: $item.details, axis: .vertical)
                 }
@@ -47,6 +57,15 @@ struct LineItemEditor: View {
         }
     }
 
+    /// The property's units, plus a unit that was said but isn't in its list.
+    private var unitChoices: [String] {
+        var units = item.job?.property?.unitNames ?? []
+        if !item.unitLabel.isEmpty, !units.contains(where: { PropertyCatalog.unitKey($0) == PropertyCatalog.unitKey(item.unitLabel) }) {
+            units.append(item.unitLabel)
+        }
+        return units
+    }
+
     private func save() {
         item.unitPriceCents = Money.parseCents(priceText)
         if let q = Double(quantityText.trimmingCharacters(in: .whitespaces)), q > 0 { item.quantity = q }
@@ -59,6 +78,7 @@ struct ClientEditor: View {
     @Bindable var job: Job
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(JobProcessor.self) private var processor
     @State private var name = ""
     @State private var email = ""
     /// More people who get the invoice too.
@@ -144,8 +164,15 @@ struct ClientEditor: View {
             client.otherEmails = otherEmails.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             client.phone = phone
         }
+        let addressChanged = job.address != address && !AddressMatching.same(job.address, address)
         job.address = address
         if job.client != nil { job.clientNameHint = "" }
+        // A different client, or an address somewhere else, means a different place.
+        if let property = job.property,
+           property.client?.id != job.client?.id || (addressChanged && !AddressMatching.same(property.address, address)) {
+            job.property = nil
+        }
+        if job.property == nil { processor.resolveProperty(for: job) }
         try? context.save()
         dismiss()
     }
@@ -157,6 +184,7 @@ struct ClientPickerView: View {
     @Query(sort: \Client.name) private var clients: [Client]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var context
+    @Environment(JobProcessor.self) private var processor
     @State private var search = ""
 
     private var hint: String { job.clientNameHint == "Unknown client" ? "" : job.clientNameHint }
@@ -210,7 +238,7 @@ struct ClientPickerView: View {
 
     private func addresses(of client: Client) -> [String] {
         var out: [String] = []
-        for address in client.jobs.map(\.address) + [client.address] where !address.isEmpty {
+        for address in client.jobs.map(\.address) + [client.address] + client.properties.map(\.address) where !address.isEmpty {
             if !out.contains(where: { AddressMatching.same($0, address) }) { out.append(address) }
         }
         return Array(out.prefix(3))
@@ -219,10 +247,12 @@ struct ClientPickerView: View {
     private func choose(_ client: Client) {
         job.client = client
         job.clientNameHint = ""
+        if job.property?.client?.id != client.id { job.property = nil }
         if job.address.isEmpty {
             let record = ClientRecord(id: client.id, name: client.name, addresses: addresses(of: client))
             if let usual = ClientResolver.usualAddress(of: record) { job.address = usual }
         }
+        processor.resolveProperty(for: job)
         try? context.save()
         dismiss()
     }

@@ -12,6 +12,12 @@ final class Client {
     /// More people who get this client's invoices (e.g. a property manager and the owner).
     var otherEmails: [String] = []
     @Relationship(inverse: \Job.client) var jobs: [Job] = []
+    /// The places Dad works for this client. Those with monthly charges get a monthly invoice.
+    @Relationship(deleteRule: .cascade, inverse: \ClientProperty.client) var properties: [ClientProperty] = []
+
+    var sortedProperties: [ClientProperty] {
+        properties.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
 
     /// Everyone the invoice goes to: the main email first, then the others.
     var invoiceEmails: [String] {
@@ -53,6 +59,12 @@ final class Job {
     var clientNameHint: String = ""
     var statusRaw: String = JobStatus.draft.rawValue
     var client: Client?
+    /// Where the work was, when it's one of the client's known places.
+    var property: ClientProperty?
+    /// The monthly invoice this job's items went on (only for properties billed monthly).
+    var monthlyInvoice: MonthlyInvoice?
+    /// Dad said this work at a monthly property gets its own invoice, not the monthly one.
+    var ownInvoice: Bool = false
     @Relationship(deleteRule: .cascade, inverse: \Recording.job) var recordings: [Recording] = []
     @Relationship(deleteRule: .cascade, inverse: \LineItem.job) var items: [LineItem] = []
     @Relationship(deleteRule: .cascade, inverse: \Invoice.job) var invoices: [Invoice] = []
@@ -83,10 +95,25 @@ final class Job {
         return "New job"
     }
 
-    /// The job's address, or the client's address if the job has none.
+    /// The job's address, or the property's or client's address if the job has none.
     var displayAddress: String {
         if !address.isEmpty { return address }
+        if let property, !property.address.isEmpty { return property.address }
         return client?.address ?? ""
+    }
+
+    /// True when this job's items go on its property's monthly invoice instead of their own.
+    /// Jobs from before monthly billing started, or already invoiced on their own, never do.
+    var goesOnMonthlyInvoice: Bool {
+        if monthlyInvoice != nil { return true }
+        guard let property, property.billsMonthly, !ownInvoice, invoices.isEmpty else { return false }
+        return jobDate >= property.billingStart
+    }
+
+    /// The client has monthly properties but it isn't clear whether, or at which, this work was.
+    var needsPropertyChoice: Bool {
+        guard property == nil, !ownInvoice, let client else { return false }
+        return client.properties.contains(where: \.billsMonthly)
     }
 
     /// The invoice drafted for this job, if any (one per job; re-drafting updates it).
@@ -155,6 +182,8 @@ final class LineItem {
     var unitPriceCents: Int?
     var sortIndex: Int = 0
     var sourceRecordingID: UUID?
+    /// The unit or apartment the work was in ("2B"); empty for the whole property.
+    var unitLabel: String = ""
 
     init(description: String, details: String = "", quantity: Double = 1, unitPriceCents: Int?, sortIndex: Int, sourceRecordingID: UUID? = nil) {
         self.itemDescription = description
@@ -193,6 +222,107 @@ final class Invoice {
         self.totalCents = totalCents
         self.createdAt = Date()
     }
+}
+
+/// A building or house Dad works at for a client, e.g. "Oak Apartments, 123 Oak St" with units
+/// 1 to 6. If it has monthly charges, it gets one invoice on the last day of every month holding
+/// those charges plus any extra work done there that month, split by unit.
+@Model
+final class ClientProperty {
+    var id: UUID = UUID()
+    var client: Client?
+    /// Optional short name, e.g. "Oak Apartments".
+    var name: String = ""
+    var address: String = ""
+    var unitNames: [String] = []
+    /// The first month that gets a monthly invoice.
+    var billingStart: Date = Date()
+    var createdAt: Date = Date()
+    @Relationship(deleteRule: .cascade, inverse: \MonthlyCharge.property) var monthlyCharges: [MonthlyCharge] = []
+    @Relationship(deleteRule: .nullify, inverse: \Job.property) var jobs: [Job] = []
+    @Relationship(deleteRule: .cascade, inverse: \MonthlyInvoice.property) var monthlyInvoices: [MonthlyInvoice] = []
+
+    init(address: String, name: String = "") {
+        self.address = address
+        self.name = name
+        self.createdAt = Date()
+        self.billingStart = MonthlyBilling.monthStart(Date())
+    }
+
+    var billsMonthly: Bool { !monthlyCharges.isEmpty }
+
+    var displayName: String {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? (address.isEmpty ? "Property" : address) : n
+    }
+
+    var sortedCharges: [MonthlyCharge] {
+        monthlyCharges.sorted { ($0.sortIndex, $0.id.uuidString) < ($1.sortIndex, $1.id.uuidString) }
+    }
+
+    var monthlyTotalCents: Int { monthlyCharges.reduce(0) { $0 + $1.totalCents } }
+
+    func invoice(for month: Date) -> MonthlyInvoice? {
+        let start = MonthlyBilling.monthStart(month)
+        return monthlyInvoices.first { MonthlyBilling.monthStart($0.month) == start }
+    }
+
+    var isGone: Bool { isDeleted || modelContext == nil }
+}
+
+/// Something billed every month at a property, for the whole property or one unit.
+@Model
+final class MonthlyCharge {
+    var id: UUID = UUID()
+    var property: ClientProperty?
+    var itemDescription: String = ""
+    var details: String = ""
+    var quantity: Double = 1
+    var unitPriceCents: Int = 0
+    /// Empty for the whole property.
+    var unitLabel: String = ""
+    var sortIndex: Int = 0
+
+    init(description: String, details: String = "", quantity: Double = 1, unitPriceCents: Int, unitLabel: String = "", sortIndex: Int) {
+        self.itemDescription = description
+        self.details = details
+        self.quantity = quantity
+        self.unitPriceCents = unitPriceCents
+        self.unitLabel = unitLabel
+        self.sortIndex = sortIndex
+    }
+
+    var totalCents: Int { Money.lineTotal(quantity: quantity, unitPriceCents: unitPriceCents) }
+}
+
+/// One property's invoice for one month, once it has been put in Gmail (or skipped).
+@Model
+final class MonthlyInvoice {
+    var id: UUID = UUID()
+    var property: ClientProperty?
+    /// The first moment of the month it covers.
+    var month: Date = Date()
+    var number: Int = 0
+    var gmailDraftID: String = ""
+    var recordDraftID: String = ""
+    var sentTo: String = ""
+    var totalCents: Int = 0
+    var fingerprint: String = ""
+    /// Dad chose not to bill this month (e.g. the contract was paused).
+    var skipped: Bool = false
+    /// The Gmail draft is gone (sent), so this invoice is final and is never redrafted.
+    var sent: Bool = false
+    var createdAt: Date = Date()
+    var updatedAt: Date = Date()
+    @Relationship(deleteRule: .nullify, inverse: \Job.monthlyInvoice) var jobs: [Job] = []
+
+    init(month: Date) {
+        self.month = MonthlyBilling.monthStart(month)
+        self.createdAt = Date()
+        self.updatedAt = Date()
+    }
+
+    var monthName: String { MonthlyBilling.monthName(month) }
 }
 
 /// A photo or video Dad added to a job. The file lives in Documents/Media.

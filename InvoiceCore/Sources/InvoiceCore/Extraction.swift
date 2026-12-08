@@ -7,6 +7,8 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
     public var clientPhone: String?
     public var jobAddress: String?
     public var jobTitle: String?
+    /// The code of a known property ("P3") the work was at, from the list sent with the request.
+    public var property: String?
     public var items: [ExtractedItem]
     public var notes: String?
     /// Spoken corrections to items already on the job ("instead of kitchen I meant living room").
@@ -20,7 +22,8 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         jobTitle: String? = nil,
         items: [ExtractedItem] = [],
         notes: String? = nil,
-        changes: [ItemChange] = []
+        changes: [ItemChange] = [],
+        property: String? = nil
     ) {
         self.clientName = clientName
         self.clientEmail = clientEmail
@@ -30,6 +33,7 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         self.items = items
         self.notes = notes
         self.changes = changes
+        self.property = property
     }
 
     public init(from decoder: Decoder) throws {
@@ -39,6 +43,8 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         clientPhone = try c.decodeIfPresent(String.self, forKey: .clientPhone)
         jobAddress = try c.decodeIfPresent(String.self, forKey: .jobAddress)
         jobTitle = try c.decodeIfPresent(String.self, forKey: .jobTitle)
+        // Older servers don't send property.
+        property = try c.decodeIfPresent(String.self, forKey: .property)
         items = try c.decodeIfPresent([ExtractedItem].self, forKey: .items) ?? []
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         // Older servers don't send changes.
@@ -51,6 +57,7 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         case clientPhone = "client_phone"
         case jobAddress = "job_address"
         case jobTitle = "job_title"
+        case property
         case items
         case notes
         case changes
@@ -116,12 +123,15 @@ public struct ExtractedItem: Codable, Equatable, Sendable {
     /// nil when the price was not spoken. The app highlights these for review.
     public var unitPriceCents: Int?
     public var details: String?
+    /// The unit or apartment this item was for ("2B"); nil for the whole property.
+    public var unit: String?
 
-    public init(description: String, quantity: Double = 1, unitPriceCents: Int? = nil, details: String? = nil) {
+    public init(description: String, quantity: Double = 1, unitPriceCents: Int? = nil, details: String? = nil, unit: String? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPriceCents = unitPriceCents
         self.details = details
+        self.unit = unit
     }
 
     enum CodingKeys: String, CodingKey {
@@ -129,6 +139,7 @@ public struct ExtractedItem: Codable, Equatable, Sendable {
         case quantity
         case unitPriceCents = "unit_price_cents"
         case details
+        case unit
     }
 }
 
@@ -139,17 +150,21 @@ public struct ExtractionRequest: Codable, Equatable, Sendable {
     public var existingItems: [String]
     /// Clients Dad has invoiced before, so the AI can reuse the exact spelling.
     public var knownClients: [String]
+    /// Properties Dad works at regularly, one line each, from `PropertyCatalog.lines`.
+    public var knownProperties: [String]
 
-    public init(transcript: String, existingItems: [String] = [], knownClients: [String] = []) {
+    public init(transcript: String, existingItems: [String] = [], knownClients: [String] = [], knownProperties: [String] = []) {
         self.transcript = transcript
         self.existingItems = existingItems
         self.knownClients = knownClients
+        self.knownProperties = knownProperties
     }
 
     enum CodingKeys: String, CodingKey {
         case transcript
         case existingItems = "existing_items"
         case knownClients = "known_clients"
+        case knownProperties = "known_properties"
     }
 }
 

@@ -14,23 +14,35 @@ enum InvoiceBuilder {
             clientEmail: job.client?.email,
             jobAddress: job.address.isEmpty ? job.client?.address : job.address,
             jobTitle: job.title,
-            lines: job.sortedItems.map {
+            lines: sortedByUnit(job.sortedItems, listed: job.property?.unitNames ?? []).map {
                 InvoiceLine(
                     description: $0.itemDescription,
                     details: $0.details,
                     quantity: $0.quantity,
-                    unitPriceCents: $0.unitPriceCents ?? 0
+                    unitPriceCents: $0.unitPriceCents ?? 0,
+                    group: $0.unitLabel.isEmpty ? nil : PropertyCatalog.heading(for: $0.unitLabel)
                 )
             },
             notes: nil
         )
     }
 
+    /// Items for the whole property first, then by unit, keeping the spoken order within each.
+    static func sortedByUnit(_ items: [LineItem], listed: [String]) -> [LineItem] {
+        guard items.contains(where: { !$0.unitLabel.isEmpty }) else { return items }
+        let order = MonthlyBilling.unitOrder(items.map(\.unitLabel), listed: listed).map(PropertyCatalog.unitKey)
+        return items.enumerated().sorted { a, b in
+            let ra = order.firstIndex(of: PropertyCatalog.unitKey(a.element.unitLabel)) ?? 0
+            let rb = order.firstIndex(of: PropertyCatalog.unitKey(b.element.unitLabel)) ?? 0
+            return (ra, a.offset) < (rb, b.offset)
+        }.map(\.element)
+    }
+
     /// Everything that appears on the invoice, so a change to any of it can be detected.
     static func fingerprint(for job: Job) -> String {
         var parts = [job.client?.name ?? job.clientNameHint, job.client?.invoiceEmails.joined(separator: ",") ?? "",
                      job.displayAddress, job.title]
-        parts += job.sortedItems.map { "\($0.itemDescription)|\($0.details)|\($0.quantity)|\($0.unitPriceCents ?? -1)" }
+        parts += job.sortedItems.map { "\($0.itemDescription)|\($0.details)|\($0.quantity)|\($0.unitPriceCents ?? -1)" + ($0.unitLabel.isEmpty ? "" : "|\($0.unitLabel)") }
         parts += job.sortedMedia.map { "media|\($0.fileName)" }
         return parts.joined(separator: "\n")
     }
@@ -53,25 +65,8 @@ enum InvoiceBuilder {
         let to = recipients.isEmpty ? nil : recipients.joined(separator: ", ")
         let pdf = MIMEMessage.Attachment(filename: doc.pdfFilename, mimeType: "application/pdf", data: InvoicePDF.make(doc))
 
-        // Photos ride along as attachments while they fit in Gmail's 25 MB. Videos, and any
-        // photos that don't fit, go to Google Drive and are linked in the email instead.
-        let photos = job.sortedMedia.filter { !$0.isVideo }
-        let fits = MediaBudget.pick(sizes: photos.map(\.byteSize))
-        var attachments = [pdf]
-        for (n, index) in fits.attach.enumerated() {
-            guard let data = try? Data(contentsOf: photos[index].fileURL) else { continue }
-            attachments.append(MIMEMessage.Attachment(filename: "Photo-\(n + 1).jpg", mimeType: "image/jpeg", data: data))
-        }
-        let shared = fits.skip.map { photos[$0] } + job.sortedMedia.filter(\.isVideo)
-        var links: [MediaLink] = []
-        var videoNumber = 0, photoNumber = fits.attach.count
-        for media in shared {
-            let title: String
-            if media.isVideo { videoNumber += 1; title = "Video \(videoNumber)" } else { photoNumber += 1; title = "Photo \(photoNumber)" }
-            let name = "Invoice \(doc.formattedNumber) - \(doc.clientName.isEmpty ? "job" : doc.clientName) - \(title).\(media.isVideo ? "mp4" : "jpg")"
-            links.append(MediaLink(title: title, url: try await DriveClient.shareLink(for: media, name: name)))
-            try? context.save()
-        }
+        let (photos, links) = try await mediaFor(job.sortedMedia, doc: doc, context: context)
+        let attachments = [pdf] + photos
 
         let result = try await gmail.saveDraft(
             replacing: existing?.gmailDraftID,
@@ -122,6 +117,30 @@ enum InvoiceBuilder {
                 ? "The earlier draft was already sent or deleted in Gmail, so a new draft was made. Check Gmail before sending it."
                 : "The invoice is in your Gmail drafts, with a second draft holding everything you said. Open Gmail, check the invoice, and press Send."
         }
+    }
+
+    /// Photos ride along as attachments while they fit in Gmail's 25 MB. Videos, and any
+    /// photos that don't fit, go to Google Drive and are linked in the email instead.
+    static func mediaFor(_ media: [JobMedia], doc: InvoiceDocument, context: ModelContext) async throws
+        -> (attachments: [MIMEMessage.Attachment], links: [MediaLink]) {
+        let photos = media.filter { !$0.isVideo }
+        let fits = MediaBudget.pick(sizes: photos.map(\.byteSize))
+        var attachments: [MIMEMessage.Attachment] = []
+        for (n, index) in fits.attach.enumerated() {
+            guard let data = try? Data(contentsOf: photos[index].fileURL) else { continue }
+            attachments.append(MIMEMessage.Attachment(filename: "Photo-\(n + 1).jpg", mimeType: "image/jpeg", data: data))
+        }
+        let shared = fits.skip.map { photos[$0] } + media.filter(\.isVideo)
+        var links: [MediaLink] = []
+        var videoNumber = 0, photoNumber = fits.attach.count
+        for item in shared {
+            let title: String
+            if item.isVideo { videoNumber += 1; title = "Video \(videoNumber)" } else { photoNumber += 1; title = "Photo \(photoNumber)" }
+            let name = "Invoice \(doc.formattedNumber) - \(doc.clientName.isEmpty ? "job" : doc.clientName) - \(title).\(item.isVideo ? "mp4" : "jpg")"
+            links.append(MediaLink(title: title, url: try await DriveClient.shareLink(for: item, name: name)))
+            try? context.save()
+        }
+        return (attachments, links)
     }
 
     static func jobRecord(for job: Job, number: Int) -> JobRecord {

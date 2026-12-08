@@ -78,6 +78,23 @@ struct SettingsView: View {
                 }
             }
 
+            Section {
+                NavigationLink {
+                    ClientsPropertiesView()
+                } label: {
+                    Label("Clients & properties", systemImage: "building.2")
+                }
+                NavigationLink {
+                    MonthlyInvoicesView()
+                } label: {
+                    Label("Monthly invoices", systemImage: "calendar")
+                }
+            } header: {
+                Text("Regular clients")
+            } footer: {
+                Text("Properties with monthly charges get one invoice on the last day of each month, with the extra work done there added on, by unit.")
+            }
+
             Section("Accounting") {
                 NavigationLink {
                     ExportView()

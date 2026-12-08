@@ -5,6 +5,7 @@ import SwiftUI
 /// The first screen: one big button that starts a new job.
 struct HomeView: View {
     @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
+    @Query private var properties: [ClientProperty]
     @State private var showRecorder = false
     @State private var path: [Job] = []
     @State private var permissionMessage: String?
@@ -19,6 +20,11 @@ struct HomeView: View {
                     RecordButton { Task { await startRecording() } }
                         .buttonStyle(.plain)
                         .padding(.top, 8)
+
+                    let due = MonthlyInvoiceBuilder.due(properties)
+                    if !due.isEmpty {
+                        MonthlyDueCard(due: due)
+                    }
 
                     if let permissionMessage {
                         Text(permissionMessage)

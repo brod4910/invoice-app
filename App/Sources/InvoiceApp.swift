@@ -8,7 +8,10 @@ struct InvoiceApp: App {
     @State private var gmail = GmailClient()
 
     init() {
-        let container = try! ModelContainer(for: Client.self, Job.self, Recording.self, LineItem.self, Invoice.self, JobMedia.self)
+        let container = try! ModelContainer(
+            for: Client.self, Job.self, Recording.self, LineItem.self, Invoice.self, JobMedia.self,
+            ClientProperty.self, MonthlyCharge.self, MonthlyInvoice.self
+        )
         self.container = container
         _processor = State(initialValue: JobProcessor(context: container.mainContext))
     }
@@ -23,6 +26,9 @@ struct InvoiceApp: App {
                     await gmail.restore()
                     processor.removeEmptyJobs()
                     processor.mergeDuplicateClients()
+                    // Dad's regular clients and monthly charges, when Brian bundled the list into this build.
+                    PropertyImporter.loadBundledIfChanged(context: container.mainContext)
+                    processor.assignPropertiesToPastJobs()
                     MediaImporter.removeOrphanedFiles(context: container.mainContext)
                     await processor.retryPending()
                     await MailDirectoryStore.shared.refreshIfNeeded()

@@ -74,6 +74,28 @@ final class GmailClient {
         return .created(id: id, replacedMissing: !(existingID ?? "").isEmpty)
     }
 
+    /// False once a draft has been sent or deleted in Gmail.
+    func draftExists(_ id: String) async throws -> Bool {
+        let token: String
+        do {
+            token = try await GoogleAuth.shared.validAccessToken()
+        } catch {
+            signedInEmail = nil
+            throw error
+        }
+        var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/drafts/\(id)?format=minimal")!)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 {
+            signOut()
+            throw GmailError.needsSignIn
+        }
+        if status == 404 { return false }
+        guard (200..<300).contains(status) else { throw GmailError.failed(status) }
+        return true
+    }
+
     private func upload(method: String, path: String, mime: Data, token: String) async throws -> (Int, String?) {
         var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/\(path)?uploadType=media")!)
         request.httpMethod = method

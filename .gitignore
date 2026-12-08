@@ -5,6 +5,8 @@ DerivedData/
 .build/
 .swiftpm/
 Config/Secrets.xcconfig
+# Dad's client list (names, emails, prices): bundled into the app, never committed
+Config/monthly-clients.json
 
 # Proxy
 proxy/node_modules/
@@ -16,6 +18,3 @@ App/Resources/Info.plist
 # TestFlight archives (scripts/testflight.sh)
 build/
 Config/testflight.local
-
-# Dad's client list, bundled into the app at build time (never committed)
-Config/monthly-clients.json
