@@ -122,7 +122,8 @@ final class JobProcessor {
                 recording.state = .transcribing
                 try? context.save()
                 // Keep what was heard, minus "um"/"uh" and stutters; the audio file is kept too.
-                recording.transcript = TranscriptCleaner.clean(try await Transcriber.transcribe(fileURL: recording.fileURL))
+                recording.transcript = TranscriptCleaner.clean(try await Transcriber.transcribe(
+                    fileURL: recording.fileURL, vocabulary: speechVocabulary()))
             }
             guard !recording.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 // No words were heard: drop the recording. A job left with nothing in it is
@@ -311,6 +312,11 @@ final class JobProcessor {
             resolveProperty(for: job)
         }
         try? context.save()
+    }
+
+    /// Street, building and client names, so the speech recognizer hears "Wilshire", not "whire share".
+    private func speechVocabulary() -> [String] {
+        SpeechVocabulary.phrases(properties: propertyCatalog().map { $0.entry }, clientNames: knownClientNames())
     }
 
     private func knownClientNames() -> [String] {
