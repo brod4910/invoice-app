@@ -5,6 +5,8 @@ DerivedData/
 .build/
 .swiftpm/
 Config/Secrets.xcconfig
+# Dad's client list (names, emails, prices): bundled into the app, never committed
+Config/monthly-clients.json
 
 # Proxy
 proxy/node_modules/

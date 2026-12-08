@@ -24,6 +24,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         DEVELOPMENT_TEAM: $(APP_TEAM_ID)
         TARGETED_DEVICE_FAMILY: "1"
+        # The client-list script reads Config/monthly-clients.json, which may not exist.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "1.0"
         # Raise by 1 for every TestFlight upload (App Store Connect rejects a repeated build number).
@@ -37,6 +39,22 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "Take photos and videos of the work to attach to the invoice."
         INFOPLIST_KEY_NSContactsUsageDescription: "The app looks up a client's email address by name so the invoice is ready to send."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "The app turns your recordings into text on this iPhone."
+    postBuildScripts:
+      # Dad's regular clients, properties and monthly charges. Kept out of git (client data);
+      # Brian copies it into Config/. The app loads it on first launch and whenever it changes.
+      # Builds fine without it.
+      - name: Bundle monthly client list (optional)
+        basedOnDependencyAnalysis: false
+        script: |
+          SRC="$SRCROOT/Config/monthly-clients.json"
+          DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/monthly-clients.json"
+          if [ -f "$SRC" ]; then
+            cp "$SRC" "$DEST"
+            echo "Bundled monthly-clients.json"
+          else
+            rm -f "$DEST"
+            echo "No Config/monthly-clients.json; skipping"
+          fi
     info:
       path: App/Resources/Info.plist
       properties:

@@ -26,6 +26,8 @@ struct InvoiceApp: App {
                     await gmail.restore()
                     processor.removeEmptyJobs()
                     processor.mergeDuplicateClients()
+                    // Dad's regular clients and monthly charges, when Brian bundled the list into this build.
+                    PropertyImporter.loadBundledIfChanged(context: container.mainContext)
                     processor.assignPropertiesToPastJobs()
                     MediaImporter.removeOrphanedFiles(context: container.mainContext)
                     await processor.retryPending()
