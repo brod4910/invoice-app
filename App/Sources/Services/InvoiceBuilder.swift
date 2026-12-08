@@ -28,7 +28,8 @@ enum InvoiceBuilder {
 
     /// Everything that appears on the invoice, so a change to any of it can be detected.
     static func fingerprint(for job: Job) -> String {
-        var parts = [job.client?.name ?? job.clientNameHint, job.client?.email ?? "", job.displayAddress, job.title]
+        var parts = [job.client?.name ?? job.clientNameHint, job.client?.invoiceEmails.joined(separator: ",") ?? "",
+                     job.displayAddress, job.title]
         parts += job.sortedItems.map { "\($0.itemDescription)|\($0.details)|\($0.quantity)|\($0.unitPriceCents ?? -1)" }
         parts += job.sortedMedia.map { "media|\($0.fileName)" }
         return parts.joined(separator: "\n")
@@ -47,7 +48,9 @@ enum InvoiceBuilder {
         let existing = job.latestInvoice
         let number = existing?.number ?? BusinessSettings.nextInvoiceNumber
         let doc = document(for: job, number: number)
-        let to = job.client?.email
+        // Everyone who gets this client's invoices, in one To line.
+        let recipients = job.client?.invoiceEmails ?? []
+        let to = recipients.isEmpty ? nil : recipients.joined(separator: ", ")
         let pdf = MIMEMessage.Attachment(filename: doc.pdfFilename, mimeType: "application/pdf", data: InvoicePDF.make(doc))
 
         // Photos ride along as attachments while they fit in Gmail's 25 MB. Videos, and any
@@ -143,9 +146,12 @@ enum InvoiceBuilder {
         if job.needsClientChoice {
             out.append("It isn't clear which client this is, so the email is left blank. Tap the name to choose.")
         } else if job.client == nil || job.client?.name.isEmpty == true {
-            out.append("Who is this for? Add the client's name.")
+            out.append("Who is this for? Tap the client box and say the name.")
         }
         if !EmailAddress.isPlausible(job.client?.email) { out.append("The client's email address is missing or looks wrong.") }
+        if job.client?.otherEmails.contains(where: { !$0.isEmpty && !EmailAddress.isPlausible($0) }) == true {
+            out.append("One of the other email addresses looks wrong.")
+        }
         if job.items.isEmpty { out.append("There are no items on this job.") }
         if job.hasMissingPrices { out.append("Some items don't have a price yet.") }
         return out

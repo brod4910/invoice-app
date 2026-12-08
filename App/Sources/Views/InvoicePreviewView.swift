@@ -118,7 +118,7 @@ extension InvoicePreviewView {
         case .notFound:
             Text(job.client == nil
                  ? "Choose the client on the job screen first."
-                 : "Couldn't find one clear email for \(job.client?.name ?? "this client"). Tap the client's name on the job screen to type it.")
+                 : "Couldn't find one clear email for \(job.client?.name ?? "this client"). Add it on the job screen under ⋯ → Edit client details.")
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal)
@@ -152,8 +152,8 @@ extension InvoicePreviewView {
                 .buttonStyle(.bordered)
             }
             Text(people.contains(where: \.strong)
-                 ? "None of these? Tap the client's name on the job screen to type it."
-                 : "These might be from \(clientName). None of them? Tap the client's name on the job screen to type it.")
+                 ? "None of these? Add the email on the job screen under ⋯ → Edit client details."
+                 : "These might be from \(clientName). None of them? Add the email on the job screen under ⋯ → Edit client details.")
                 .font(.body)
                 .foregroundStyle(.secondary)
         }

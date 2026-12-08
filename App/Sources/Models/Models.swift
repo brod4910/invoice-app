@@ -9,7 +9,16 @@ final class Client {
     var email: String = ""
     var phone: String = ""
     var address: String = ""
+    /// More people who get this client's invoices (e.g. a property manager and the owner).
+    var otherEmails: [String] = []
     @Relationship(inverse: \Job.client) var jobs: [Job] = []
+
+    /// Everyone the invoice goes to: the main email first, then the others.
+    var invoiceEmails: [String] {
+        ([email] + otherEmails)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
 
     init(name: String, email: String = "", phone: String = "", address: String = "") {
         self.name = name
@@ -113,6 +122,11 @@ final class Recording {
     var lastError: String = ""
     /// Set when this clip answered one of the recorder's questions: "client" or "address".
     var guidedKindRaw: String = ""
+    /// Set when this clip was recorded with "Fix by talking": the recording it corrects.
+    /// Once this one is written up, it overwrites what that one set and the old one is removed.
+    var replacesRecordingID: UUID?
+    /// Set when this clip says one item again (tapped on the job screen): only that item changes.
+    var fixesItemID: UUID?
 
     init(fileName: String, duration: TimeInterval) {
         self.fileName = fileName

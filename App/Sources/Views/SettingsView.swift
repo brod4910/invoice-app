@@ -14,6 +14,10 @@ struct SettingsView: View {
     @AppStorage(BusinessSettings.Key.tax) private var taxPercent = 0.0
     @AppStorage(BusinessSettings.Key.nextInvoice) private var nextInvoice = 1
     @State private var gmailError: String?
+    @Environment(\.modelContext) private var context
+    @State private var restoreSince = SettingsView.lastThursday()
+    @State private var restoring = false
+    @State private var restoreMessage: String?
     private var mailDirectory = MailDirectoryStore.shared
 
     var body: some View {
@@ -51,6 +55,27 @@ struct SettingsView: View {
                 Text("The app only creates drafts. Nothing is sent until you press Send in Gmail. It reads your contacts and mail only to find a client's email address.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+
+            if gmail.isSignedIn {
+                Section {
+                    DatePicker("Jobs since", selection: $restoreSince, in: ...Date(), displayedComponents: .date)
+                    Button {
+                        Task { await restoreFromGmail() }
+                    } label: {
+                        if restoring {
+                            HStack { ProgressView(); Text("Looking through your Gmail drafts…") }
+                        } else {
+                            Label("Bring back jobs from Gmail", systemImage: "arrow.down.doc")
+                        }
+                    }
+                    .disabled(restoring)
+                    if let restoreMessage { Text(restoreMessage) }
+                } header: {
+                    Text("Bring back jobs")
+                } footer: {
+                    Text("Rebuilds jobs from the invoice and job record drafts in Gmail: client, address, items, prices and what was said. Jobs already here are left alone. Photos and videos don't come back.")
+                }
             }
 
             Section("Accounting") {
@@ -102,5 +127,28 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
+    }
+
+    private func restoreFromGmail() async {
+        restoring = true
+        defer { restoring = false }
+        do {
+            let outcome = try await GmailRestore.restore(since: restoreSince, ownEmail: gmail.signedInEmail, context: context)
+            var parts = [outcome.restored == 1 ? "Brought back 1 job." : "Brought back \(outcome.restored) jobs."]
+            if outcome.alreadyHere > 0 { parts.append("\(outcome.alreadyHere) were already here.") }
+            if outcome.restored > 0 { parts.append("Next invoice number is now \(BusinessSettings.nextInvoiceNumber).") }
+            restoreMessage = parts.joined(separator: " ")
+            nextInvoice = BusinessSettings.nextInvoiceNumber
+        } catch {
+            restoreMessage = error.localizedDescription
+        }
+    }
+
+    /// The most recent Thursday before today.
+    private static func lastThursday() -> Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let back = (calendar.component(.weekday, from: today) - 5 + 7) % 7
+        return calendar.date(byAdding: .day, value: -(back == 0 ? 7 : back), to: today) ?? today
     }
 }

@@ -18,7 +18,7 @@ struct HomeView: View {
                 Group {
                     RecordButton { Task { await startRecording() } }
                         .buttonStyle(.plain)
-                        .padding(.top, 24)
+                        .padding(.top, 8)
 
                     if let permissionMessage {
                         Text(permissionMessage)
@@ -29,9 +29,9 @@ struct HomeView: View {
 
                     if !jobs.isEmpty {
                         Text("Recent jobs").font(.title2.bold())
-                            .padding(.top, 20)
+                            .padding(.top, 16)
                         ForEach(jobs.prefix(3)) { job in
-                            NavigationLink(value: job) { JobCard(job: job) }
+                            JobCardLink(job: job)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button { deletingJob = job } label: { Label("Delete", systemImage: "trash") }
                                         .tint(.red)
@@ -40,18 +40,20 @@ struct HomeView: View {
                         NavigationLink {
                             JobsListView()
                         } label: {
-                            Text("See all jobs")
-                                .font(.title3.bold())
-                                .frame(maxWidth: .infinity, minHeight: 56)
+                            Label("See all jobs", systemImage: "list.bullet").actionLabel()
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.glass)
+                        .padding(.top, 4)
                         .padding(.bottom, 32)
                     }
                 }
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color(.systemGroupedBackground))
             .sheet(item: $deletingJob) { job in
                 DeleteConfirmView.forJob(job) {
                     context.delete(job)
@@ -93,61 +95,108 @@ struct RecordButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 16) {
-                Image(systemName: "mic.fill").font(.system(size: 72, weight: .bold))
+            VStack(spacing: 14) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 44, weight: .semibold))
+                    .frame(width: 96, height: 96)
+                    .background(.white.opacity(0.18), in: Circle())
                 Text(title).font(.largeTitle.bold())
+                Text("Tap, then talk through the job")
+                    .font(.body)
+                    .opacity(0.85)
             }
+            .multilineTextAlignment(.center)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .frame(height: 280)
-            .background(Color.red, in: RoundedRectangle(cornerRadius: 36))
+            .padding(.vertical, 36)
+            .padding(.horizontal, 16)
+            // Red is kept for recording only, as everywhere on iPhone.
+            .background(
+                LinearGradient(colors: [Color(red: 0.95, green: 0.30, blue: 0.28), Color(red: 0.82, green: 0.16, blue: 0.20)],
+                               startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 32, style: .continuous)
+            )
+            .shadow(color: Color.red.opacity(0.25), radius: 16, y: 8)
         }
         .accessibilityHint("Starts recording. Talk through the job, then tap Stop.")
     }
 }
 
-struct JobCard: View {
+/// A job card that opens the job, without the list's arrow beside it.
+struct JobCardLink: View {
     let job: Job
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(job.displayTitle).font(.title3.bold()).lineLimit(1)
-                if !job.displayAddress.isEmpty {
-                    Text(job.displayAddress).lineLimit(1)
-                }
-                Text(job.jobDate, format: .dateTime.month(.wide).day().year())
-                    .foregroundStyle(.secondary)
-                StatusBadge(job: job)
-            }
-            Spacer()
-            Text(Money.format(cents: job.totalCents))
-                .font(.title2.bold())
-                .monospacedDigit()
-                .foregroundStyle(.primary)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+        JobCard(job: job)
+            .background(NavigationLink(value: job) { EmptyView() }.opacity(0))
     }
 }
 
+struct JobCard: View {
+    let job: Job
+    @Environment(\.dynamicTypeSize) private var size
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // Name and total side by side; stacked at large text so neither gets squeezed.
+            if size.isAccessibilitySize {
+                name
+                total
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    name
+                    Spacer(minLength: 0)
+                    total
+                }
+            }
+            if !job.displayAddress.isEmpty {
+                Text(job.displayAddress).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Text(job.jobDate, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            StatusBadge(job: job).padding(.top, 2)
+        }
+        .card()
+    }
+
+    private var name: some View {
+        Text(job.displayTitle).font(.title3.bold()).lineLimit(2)
+    }
+
+    private var total: some View {
+        Text(Money.format(cents: job.totalCents))
+            .font(.title3.bold())
+            .monospacedDigit()
+    }
+}
+
+/// Where a job stands, as a small tinted pill.
 struct StatusBadge: View {
     let job: Job
 
     var body: some View {
+        let (text, icon, color) = info
+        Label(text, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(color.opacity(0.14), in: Capsule())
+    }
+
+    private var info: (String, String, Color) {
         if job.recordings.isEmpty && job.items.isEmpty {
-            Label("Nothing was heard", systemImage: "ear.trianglebadge.exclamationmark").foregroundStyle(.secondary)
+            return ("Nothing was heard", "ear.trianglebadge.exclamationmark", .secondary)
         } else if job.isProcessing {
-            Label("Working on it…", systemImage: "hourglass").foregroundStyle(.orange)
+            return ("Working on it…", "hourglass", .secondary)
         } else if job.recordings.contains(where: { $0.state == .failed }) {
-            Label("Couldn't finish. Open to fix", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-        } else {
-            switch job.status {
-            case .draft: Label(job.status.label, systemImage: "pencil").foregroundStyle(.blue)
-            case .ready: Label(job.status.label, systemImage: "checkmark").foregroundStyle(.green)
-            case .invoiced: Label(job.status.label, systemImage: "envelope.fill").foregroundStyle(.green)
-            }
+            return ("Couldn't finish. Open to fix", "exclamationmark.triangle.fill", .orange)
+        }
+        switch job.status {
+        case .draft: return (job.status.label, "pencil", .orange)
+        case .ready: return (job.status.label, "checkmark", .green)
+        case .invoiced: return (job.status.label, "envelope.fill", .green)
         }
     }
 }

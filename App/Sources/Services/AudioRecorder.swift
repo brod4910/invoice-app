@@ -15,9 +15,13 @@ final class AudioRecorder {
     private var loudestPower: Float = -160
     /// Talking near the phone peaks well above this; a quiet room or a pocket stays below it.
     static let speechPeakThreshold: Float = -40
+    /// The start of the clip not counted when deciding if anything was heard (the chime plays then).
+    private var ignoreLoudnessUntil: TimeInterval = 0
 
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
+    /// Set up by `prepare` and waiting for `start`, so recording begins the instant it's asked to.
+    private var prepared: (recorder: AVAudioRecorder, fileName: String)?
 
     static func requestPermission() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
@@ -28,21 +32,45 @@ final class AudioRecorder {
     /// `withSpokenPrompts`: the guided recorder speaks questions between clips, so it keeps one
     /// audio mode that can both play and record. Switching modes between clips left the
     /// questions after the first one silent.
-    func start(withSpokenPrompts: Bool = false) async throws {
-        let fileName = "\(UUID().uuidString).m4a"
-        let url = AudioStorage.directory.appendingPathComponent(fileName)
-        let box = try await Task.detached(priority: .userInitiated) {
-            try Self.startRecorder(at: url, withSpokenPrompts: withSpokenPrompts)
-        }.value
-        recorder = box.recorder
+    /// `ignoringFirst`: seconds at the start not counted as "heard something", because the chime
+    /// plays while recording has already begun.
+    func start(withSpokenPrompts: Bool = false, ignoringFirst: TimeInterval = 0) async throws {
+        if prepared == nil { try await prepare(withSpokenPrompts: withSpokenPrompts) }
+        guard let (ready, fileName) = prepared else { throw RecorderError.couldNotStart }
+        prepared = nil
+        guard ready.record() else {
+            try? FileManager.default.removeItem(at: ready.url)
+            throw RecorderError.couldNotStart
+        }
+        recorder = ready
         currentFileName = fileName
         elapsed = 0
         loudestPower = -160
+        ignoreLoudnessUntil = ignoringFirst
         state = .recording
         startTimer()
     }
 
-    private nonisolated static func startRecorder(at url: URL, withSpokenPrompts: Bool) throws -> RecorderBox {
+    /// Does the slow part of starting (turning on the microphone, making the file) ahead of time,
+    /// e.g. while the chime plays, so `start` afterwards begins recording without a gap.
+    func prepare(withSpokenPrompts: Bool = false) async throws {
+        discardPrepared()
+        let fileName = "\(UUID().uuidString).m4a"
+        let url = AudioStorage.directory.appendingPathComponent(fileName)
+        let box = try await Task.detached(priority: .userInitiated) {
+            try Self.makeRecorder(at: url, withSpokenPrompts: withSpokenPrompts)
+        }.value
+        prepared = (box.recorder, fileName)
+    }
+
+    /// Throws away a prepared recorder that never started (e.g. the screen was closed during a question).
+    func discardPrepared() {
+        guard let (ready, _) = prepared else { return }
+        prepared = nil
+        try? FileManager.default.removeItem(at: ready.url)
+    }
+
+    private nonisolated static func makeRecorder(at url: URL, withSpokenPrompts: Bool) throws -> RecorderBox {
         let session = AVAudioSession.sharedInstance()
         if withSpokenPrompts {
             try setSpokenPromptMode()
@@ -59,7 +87,7 @@ final class AudioRecorder {
         ]
         let recorder = try AVAudioRecorder(url: url, settings: settings)
         recorder.isMeteringEnabled = true
-        guard recorder.record() else { throw RecorderError.couldNotStart }
+        guard recorder.prepareToRecord() else { throw RecorderError.couldNotStart }
         return RecorderBox(recorder: recorder)
     }
 
@@ -90,6 +118,7 @@ final class AudioRecorder {
     /// `deactivate: false` keeps the audio session on between guided steps, so the next spoken
     /// question isn't cut off.
     func stop(deactivate: Bool = true) -> (fileName: String, duration: TimeInterval, heardSound: Bool)? {
+        discardPrepared()
         guard let recorder, let fileName = currentFileName else { return nil }
         let duration = recorder.currentTime > 0 ? recorder.currentTime : elapsed
         recorder.stop()
@@ -117,7 +146,9 @@ final class AudioRecorder {
                 self.elapsed = recorder.currentTime
                 // Map -60...0 dB to 0...1 for the level ring.
                 self.level = max(0, min(1, (recorder.averagePower(forChannel: 0) + 60) / 60))
-                self.loudestPower = max(self.loudestPower, recorder.peakPower(forChannel: 0))
+                if recorder.currentTime >= self.ignoreLoudnessUntil {
+                    self.loudestPower = max(self.loudestPower, recorder.peakPower(forChannel: 0))
+                }
             }
         }
     }

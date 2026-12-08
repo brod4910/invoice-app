@@ -28,9 +28,14 @@ final class JobProcessor {
 
     /// Adds another recording to an existing job (an accidental stop, or something forgotten).
     /// `kind` is set when the clip answers the recorder's "Who is the client?" or "What's the address?".
-    func add(fileName: String, duration: TimeInterval, to job: Job, answering kind: GuidedAnswer.Kind? = nil) {
+    /// `replacing` is set for "Fix by talking": the new clip takes the place of that recording.
+    /// `fixingItem` is set when saying one item again: only that item changes.
+    func add(fileName: String, duration: TimeInterval, to job: Job, answering kind: GuidedAnswer.Kind? = nil,
+             replacing old: Recording? = nil, fixingItem itemID: UUID? = nil) {
         let recording = Recording(fileName: fileName, duration: duration)
-        recording.guidedKindRaw = kind?.rawValue ?? ""
+        recording.guidedKindRaw = (old?.guidedKind ?? kind)?.rawValue ?? ""
+        recording.replacesRecordingID = old?.id
+        recording.fixesItemID = old?.fixesItemID ?? itemID
         context.insert(recording)
         recording.job = job
         if job.status == .invoiced { job.status = .draft }
@@ -131,17 +136,33 @@ final class JobProcessor {
             recording.state = .extracting
             try? context.save()
             guard let job = recording.job else { return }
+            // "Fix by talking": the recording this one corrects (gone if it was deleted meanwhile).
+            let replaced = recording.replacesRecordingID.flatMap { id in job.recordings.first { $0.id == id } }
+            // A correction overwrites the client, address and title instead of only filling blanks.
+            let overwrite = rewritingItems || replaced != nil
 
             // An answer to "Who is the client?" or "What's the address?": no AI needed.
             if let kind = recording.guidedKind {
                 applyGuidedAnswer(kind, recording: recording, job: job)
+                finishReplacing(replaced, with: recording)
                 recording.state = .done
                 recording.lastError = ""
                 try? context.save()
                 return
             }
-            // Items this recording made before; replaced only once the new write-up has succeeded.
-            let previous = rewritingItems ? job.items.filter { $0.sourceRecordingID == recording.id } : []
+            // Saying one item again: change only that item (if it hasn't been deleted meanwhile).
+            if let itemID = recording.fixesItemID, let item = job.items.first(where: { $0.id == itemID }) {
+                try await fixItem(item, from: recording, job: job)
+                finishReplacing(replaced, with: recording)
+                recording.state = .done
+                recording.lastError = ""
+                try? context.save()
+                return
+            }
+            // Items this recording (or the one it corrects) made before; replaced only once the
+            // new write-up has succeeded.
+            let sources = Set([recording.id, replaced?.id].compactMap { $0 })
+            let previous = overwrite ? job.items.filter { $0.sourceRecordingID.map(sources.contains) ?? false } : []
             // Number the current items so a spoken correction ("I meant living room") can point at one.
             let current = job.sortedItems.filter { item in !previous.contains { $0.id == item.id } }
             let existing = current.map {
@@ -155,7 +176,8 @@ final class JobProcessor {
             let result = try await ExtractionClient.extract(request, existing: existing)
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
-            apply(result, to: job, from: recording)
+            apply(result, to: job, from: recording, overwrite: overwrite)
+            finishReplacing(replaced, with: recording)
             recording.state = .done
             recording.lastError = ""
         } catch {
@@ -165,6 +187,7 @@ final class JobProcessor {
         try? context.save()
     }
 
+    /// The answer replaces the job's client or address: it was asked for that one thing.
     private func applyGuidedAnswer(_ kind: GuidedAnswer.Kind, recording: Recording, job: Job) {
         let prefix = kind.label + ": "
         let said = recording.transcript.hasPrefix(prefix) ? String(recording.transcript.dropFirst(prefix.count)) : recording.transcript
@@ -173,11 +196,61 @@ final class JobProcessor {
         recording.transcript = prefix + value
         switch kind {
         case .client:
-            apply(ExtractionResult(clientName: value), to: job, from: recording)
+            apply(ExtractionResult(clientName: value), to: job, from: recording, overwrite: true)
         case .address:
             job.address = value
             // The address can settle which past client this is, or help find their email.
             apply(ExtractionResult(), to: job, from: recording)
+        }
+    }
+
+    /// Changes one item from what was said about it. Just a price changes just the price;
+    /// otherwise the AI reads the words, and anything not said (e.g. the price) stays as it was.
+    private func fixItem(_ item: LineItem, from recording: Recording, job: Job) async throws {
+        defer { job.status = .draft }
+        if let cents = ItemFix.priceOnly(recording.transcript) {
+            item.unitPriceCents = cents
+            return
+        }
+        let existing = [ExistingItem(description: item.itemDescription, unitPriceCents: item.unitPriceCents, quantity: item.quantity)]
+        let request = ExtractionRequest(transcript: recording.transcript, existingItems: ExistingItem.numberedList(existing))
+        let result = try await ExtractionClient.extract(request, existing: existing)
+        // Said as a correction to item 1 ("make it the living room").
+        if let change = result.changes.first(where: { $0.itemNumber == 1 && !$0.remove }) {
+            if let text = change.newDescription { item.itemDescription = text }
+            if let cents = change.newUnitPriceCents { item.unitPriceCents = cents }
+            if let quantity = change.newQuantity { item.quantity = quantity }
+        }
+        // Said over as a whole item ("painted the living room, 300").
+        if let said = result.items.first {
+            if !said.description.trimmingCharacters(in: .whitespaces).isEmpty {
+                item.itemDescription = said.description
+                item.quantity = said.quantity
+            }
+            if let details = said.details, !details.isEmpty { item.details = details }
+            if let cents = said.unitPriceCents { item.unitPriceCents = cents }
+        }
+    }
+
+    /// After a "Fix by talking" clip is written up: remove the recording it corrected.
+    /// Its items were already replaced by the new clip's.
+    private func finishReplacing(_ old: Recording?, with recording: Recording) {
+        recording.replacesRecordingID = nil
+        guard let old, old.id != recording.id else { return }
+        try? FileManager.default.removeItem(at: old.fileURL)
+        context.delete(old)
+    }
+
+    /// A corrected client name: link the job to that client instead. The old client was made
+    /// from the misheard name, so it's removed if no other job uses it.
+    private func replaceClient(of job: Job, withName name: String) {
+        let old = job.client
+        if let old, ClientMatching.normalize(old.name) == ClientMatching.normalize(name) { return }
+        job.client = nil
+        job.clientNameHint = ""
+        resolveClient(for: job, spokenName: name)
+        if let old, old.id != job.client?.id, !old.jobs.contains(where: { $0.id != job.id }) {
+            context.delete(old)
         }
     }
 
@@ -195,9 +268,15 @@ final class JobProcessor {
         }
     }
 
-    private func apply(_ result: ExtractionResult, to job: Job, from recording: Recording) {
-        if job.address.isEmpty, let address = result.jobAddress { job.address = address }
-        if job.client == nil { resolveClient(for: job, spokenName: result.clientName) }
+    /// `overwrite` is for corrections: a client, address or title that was said replaces the
+    /// one on the job. Otherwise they only fill in what's blank.
+    private func apply(_ result: ExtractionResult, to job: Job, from recording: Recording, overwrite: Bool = false) {
+        if let address = result.jobAddress, job.address.isEmpty || overwrite { job.address = address }
+        if overwrite, let name = result.clientName?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            replaceClient(of: job, withName: name)
+        } else if job.client == nil {
+            resolveClient(for: job, spokenName: result.clientName)
+        }
         if let client = job.client {
             if client.email.isEmpty, let email = result.clientEmail { client.email = email }
             if client.phone.isEmpty, let phone = result.clientPhone { client.phone = phone }
@@ -205,7 +284,7 @@ final class JobProcessor {
         if let client = job.client, client.email.isEmpty, !client.name.isEmpty {
             lookUpEmail(for: client, address: job.address)
         }
-        if job.title.isEmpty, let title = result.jobTitle { job.title = title }
+        if let title = result.jobTitle, job.title.isEmpty || overwrite { job.title = title }
         if let notes = result.notes, !notes.isEmpty {
             job.notes = job.notes.isEmpty ? notes : job.notes + "\n" + notes
         }

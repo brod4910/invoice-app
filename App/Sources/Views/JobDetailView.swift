@@ -10,9 +10,10 @@ struct JobDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var showRecorder = false
-    @State private var editingItem: LineItem?
     @State private var deletingItem: LineItem?
     @State private var sayingAgain: Recording?
+    /// The client, address or an item was tapped: the voice asks whether to change it (see ChangeFlowView).
+    @State private var changing: ChangeRequest?
     @State private var viewingMedia: JobMedia?
     @State private var deletingMedia: JobMedia?
     @State private var editingClient = false
@@ -22,164 +23,43 @@ struct JobDetailView: View {
     @State private var confirmDelete = false
     @State private var updatingDraft = false
     @State private var draftMessage: String?
+    /// Problems found before drafting (no email, missing prices): asks before going ahead.
+    @State private var draftWarnings: [String]?
+    /// Several people could get the invoice: Dad ticks who.
+    @State private var emailChoices: EmailChoices?
+    /// Set when the email choices were answered, so drafting carries on once that sheet closes.
+    @State private var draftAfterChoosing = false
 
     var body: some View {
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    if job.needsClientChoice {
-                        Button { pickingClient = true } label: {
-                            Label("Which client is this? Tap to choose.", systemImage: "questionmark.circle.fill")
-                                .font(.title3.bold())
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    Button { editingClient = true } label: {
-                        HStack {
-                            Text(job.client?.name.isEmpty == false ? job.client!.name
-                                 : (job.needsClientChoice ? job.displayTitle : "Add client name"))
-                                .font(.title.bold())
-                            Image(systemName: "pencil").foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    if job.client == nil && !job.needsClientChoice {
-                        Button("Pick a past client") { pickingClient = true }.font(.title3)
-                    }
-                    if !job.displayAddress.isEmpty {
-                        Label(job.displayAddress, systemImage: "mappin.and.ellipse")
-                            .font(.title3)
-                    }
-                    if let email = job.client?.email, !email.isEmpty {
-                        Text(email).foregroundStyle(.secondary)
-                    }
-                    if !job.title.isEmpty { Text(job.title).font(.title3) }
-                    Text(job.jobDate, format: .dateTime.weekday(.wide).month(.wide).day())
-                        .foregroundStyle(.secondary)
-                    Text(Money.format(cents: job.totalCents))
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    StatusBadge(job: job).font(.title3)
-                }
-                .padding(.vertical, 8)
-            }
+            headerSection
 
-            // The three things Dad does on a job, together near the top.
-            Section {
-                VStack(spacing: 12) {
-                    Button { showRecorder = true } label: {
-                        Label("Add more to this job", systemImage: "mic.fill")
-                            .font(.title2.bold())
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
-
-                    AddMediaButtons(job: job)
-
-                    Button { showInvoice = true } label: {
-                        Label(job.latestInvoice.map { "View invoice #\(String(format: "%04d", $0.number))" } ?? "Make invoice",
-                              systemImage: "envelope.fill")
-                            .font(.title2.bold())
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.blue)
-                    .disabled(job.items.isEmpty)
-                }
-                .buttonStyle(.borderless)
-                .listRowInsets(EdgeInsets())
-            }
-            .listRowBackground(Color.clear)
-
-            if let invoice = job.latestInvoice, !invoice.gmailDraftID.isEmpty, !InvoiceBuilder.draftIsOutOfDate(job) {
-                Section {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Invoice #\(String(format: "%04d", invoice.number)) is in Gmail drafts").font(.headline)
-                            Text("Up to date as of \(invoice.updatedAt.formatted(date: .abbreviated, time: .shortened)). Open Gmail to check it and press Send.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
-            if InvoiceBuilder.draftIsOutOfDate(job) || draftMessage != nil {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if InvoiceBuilder.draftIsOutOfDate(job) {
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Image(systemName: "envelope.badge").foregroundStyle(.blue)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Invoice needs updating").font(.headline)
-                                    Text("You've changed this job since the invoice was saved to Gmail.")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Button {
-                                Task { await updateDraft() }
-                            } label: {
-                                Group {
-                                    if updatingDraft { ProgressView() } else { Text("Update invoice in Gmail") }
-                                }
-                                .font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(updatingDraft)
-                        }
-                        if let draftMessage {
-                            Text(draftMessage).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            }
-
+            actionsSection
+            draftStatusSections
             Section("Items") {
                 if job.items.isEmpty {
                     Text(job.isProcessing ? "Writing up what you said…" : "No items yet.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(job.sortedItems) { item in
-                    LineItemRow(item: item) { editingItem = item }
+                    LineItemRow(item: item, onTap: { changing = ChangeRequest(target: .item(item)) })
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button { deletingItem = item } label: { Label("Delete", systemImage: "trash") }
                                 .tint(.red)
                         }
                 }
-                Button {
-                    let item = LineItem(description: "", unitPriceCents: nil, sortIndex: (job.items.map(\.sortIndex).max() ?? -1) + 1)
-                    context.insert(item)
-                    item.job = job
-                    editingItem = item
-                } label: {
-                    Label("Type an item", systemImage: "plus").font(.title3)
-                }
             }
 
             JobMediaSection(job: job, onOpen: { viewingMedia = $0 }, onDelete: { deletingMedia = $0 })
 
-            Section("What you said") {
-                ForEach(job.sortedRecordings) { recording in
-                    RecordingRow(
-                        recording: recording,
-                        onRetry: { Task { await processor.process(recording) } },
-                        onRedo: { Task { await processor.redo(recording) } },
-                        onSayAgain: { sayingAgain = recording }
-                    )
-                }
-            }
+            failedRecordingsSection
         }
         .navigationTitle(job.displayTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
+                // Emails can't be said reliably, so typing them stays possible, out of Dad's way.
+                Button { editingClient = true } label: { Label("Edit client details", systemImage: "person.text.rectangle") }
                 Button { showMerge = true } label: { Label("Combine with another job", systemImage: "arrow.triangle.merge") }
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete job", systemImage: "trash") }
             } label: {
@@ -190,19 +70,49 @@ struct JobDetailView: View {
         .onDisappear { processor.jobScreenClosed(job) }
         // Only silence was recorded and the recording was dropped: nothing to show, so go back.
         .onChange(of: job.isEmpty) { _, empty in
-            if empty && !showRecorder && sayingAgain == nil { dismiss() }
+            if empty && !showRecorder && sayingAgain == nil && changing == nil { dismiss() }
         }
-        .sheet(item: $editingItem) { LineItemEditor(item: $0) }
         .sheet(isPresented: $editingClient) { ClientEditor(job: job) }
+        // A system pop-up, so it stays tidy with large text. Cancel undoes an accidental tap.
         .sheet(isPresented: $pickingClient) { ClientPickerView(job: job) }
         .sheet(isPresented: $showMerge) { MergePickerView(target: job) }
+        .confirmationDialog(
+            "Put it in Gmail anyway?",
+            isPresented: Binding(get: { draftWarnings != nil }, set: { if !$0 { draftWarnings = nil } }),
+            titleVisibility: .visible,
+            presenting: draftWarnings
+        ) { _ in
+            Button("Put it in Gmail") { Task { await updateDraft() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { warnings in
+            Text(warnings.joined(separator: "\n"))
+        }
+        .sheet(item: $emailChoices, onDismiss: {
+            if draftAfterChoosing {
+                draftAfterChoosing = false
+                checkThenDraft()
+            }
+        }) { choices in
+            EmailChoiceSheet(clientName: job.client?.name ?? "this client", people: choices.people) { emails in
+                if let client = job.client, let first = emails.first {
+                    client.email = first
+                    client.otherEmails = Array(emails.dropFirst())
+                    try? context.save()
+                }
+                draftAfterChoosing = true
+                emailChoices = nil
+            }
+        }
         .navigationDestination(isPresented: $showInvoice) { InvoicePreviewView(job: job) }
         .fullScreenCover(isPresented: $showRecorder) {
             RecordingView(existingJob: job) { _ in showRecorder = false }
         }
-        .fullScreenCover(item: $sayingAgain) { _ in
-            // A new recording on the same job: what he says fixes or adds to the items already here.
-            RecordingView(existingJob: job) { _ in sayingAgain = nil }
+        .fullScreenCover(item: $sayingAgain) { recording in
+            // Says this recording again: the new clip replaces its client, address, title or items.
+            RecordingView(existingJob: job, replacing: recording) { _ in sayingAgain = nil }
+        }
+        .fullScreenCover(item: $changing) { request in
+            ChangeFlowView(job: job, target: request.target) { changing = nil }
         }
         .fullScreenCover(item: $viewingMedia) { MediaViewer(media: $0) }
         .sheet(item: $deletingMedia) { media in
@@ -232,6 +142,184 @@ struct JobDetailView: View {
 }
 
 extension JobDetailView {
+    /// Client, address, emails, date and total. Tap the client or address to change it.
+    fileprivate var headerSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                if job.needsClientChoice {
+                    Button { pickingClient = true } label: {
+                        Label("Which client is this? Tap to choose.", systemImage: "questionmark.circle.fill")
+                            .font(.title3.bold())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button { changing = ChangeRequest(target: .client) } label: {
+                    Label {
+                        Text(job.client?.name.isEmpty == false ? job.client!.name
+                             : (job.needsClientChoice ? job.displayTitle : "Add client name"))
+                            .foregroundStyle(job.client == nil && !job.needsClientChoice ? .secondary : .primary)
+                    } icon: {
+                        Image(systemName: "person.fill").foregroundStyle(BoxColor.client)
+                    }
+                    .font(.title2.bold())
+                }
+                .buttonStyle(FieldBoxStyle(tint: BoxColor.client))
+                if job.client == nil && !job.needsClientChoice {
+                    Button("Pick a past client") { pickingClient = true }
+                        .font(.body.weight(.semibold))
+                        .buttonStyle(.borderless)
+                }
+                Button { changing = ChangeRequest(target: .address) } label: {
+                    Label {
+                        Text(job.displayAddress.isEmpty ? "Add address" : job.displayAddress)
+                            .foregroundStyle(job.displayAddress.isEmpty ? .secondary : .primary)
+                    } icon: {
+                        Image(systemName: "mappin.and.ellipse").foregroundStyle(BoxColor.address)
+                    }
+                    .font(.body.weight(.medium))
+                }
+                .buttonStyle(FieldBoxStyle(tint: BoxColor.address))
+                if let emails = job.client?.invoiceEmails, !emails.isEmpty {
+                    Label(emails.joined(separator: ", "), systemImage: "envelope")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                Divider().padding(.vertical, 4)
+
+                // What the job was, when, how much, and where it stands.
+                if !job.title.isEmpty { Text(job.title).font(.headline) }
+                Text(job.jobDate, format: .dateTime.weekday(.wide).month(.wide).day())
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(Money.format(cents: job.totalCents))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit()
+                StatusBadge(job: job)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    /// The three things Dad does on a job, together near the top.
+    @ViewBuilder
+    fileprivate var actionsSection: some View {
+        Section {
+            VStack(spacing: 10) {
+                ActionButton(title: "Add more to this job", systemImage: "mic.fill") { showRecorder = true }
+
+                AddMediaButtons(job: job)
+
+                // The main action: straight into Gmail drafts, no extra page to go through.
+                ActionButton(title: job.latestInvoice == nil ? "Put invoice in Gmail" : "Update invoice in Gmail",
+                             systemImage: "paperplane.fill", kind: .primary, busy: updatingDraft) {
+                    Task { await startDraft() }
+                }
+                .disabled(job.items.isEmpty || updatingDraft)
+
+                Button("See the invoice first") { showInvoice = true }
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .padding(.top, 2)
+                    .disabled(job.items.isEmpty)
+            }
+            .listRowInsets(EdgeInsets())
+        }
+        .listRowBackground(Color.clear)
+
+    }
+
+    /// Whether the invoice is in Gmail, needs updating, or is being put there.
+    @ViewBuilder
+    fileprivate var draftStatusSections: some View {
+        if let invoice = job.latestInvoice, !invoice.gmailDraftID.isEmpty, !InvoiceBuilder.draftIsOutOfDate(job) {
+            Section {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Invoice #\(String(format: "%04d", invoice.number)) is in Gmail drafts").font(.headline)
+                        Text("Up to date as of \(invoice.updatedAt.formatted(date: .abbreviated, time: .shortened)). Open Gmail to check it and press Send.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+
+        if InvoiceBuilder.draftIsOutOfDate(job) || draftMessage != nil || updatingDraft {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    if updatingDraft {
+                        Text(job.media.contains(where: { $0.isVideo && $0.driveLink.isEmpty })
+                             ? "Putting the invoice in Gmail. The videos go on Google Drive first, which can take a few minutes. Keep the app open."
+                             : "Putting the invoice in Gmail…")
+                            .font(.subheadline)
+                    } else if InvoiceBuilder.draftIsOutOfDate(job) {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Image(systemName: "envelope.badge").foregroundStyle(.blue)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Invoice needs updating").font(.headline)
+                                Text("You've changed this job since the invoice was saved to Gmail. Tap Update invoice in Gmail.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if let draftMessage {
+                        Text(draftMessage).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+
+    }
+
+    @ViewBuilder
+    fileprivate var failedRecordingsSection: some View {
+        // What he said isn't shown (it goes to Gmail in the job record draft); only recordings
+        // that couldn't be written up appear, so he can try again.
+        let failed = job.sortedRecordings.filter { $0.state == .failed }
+        if !failed.isEmpty {
+            Section("Couldn't write these up") {
+                ForEach(failed) { recording in
+                    RecordingRow(
+                        recording: recording,
+                        onRetry: { Task { await processor.process(recording) } },
+                        onSayAgain: { sayingAgain = recording }
+                    )
+                }
+            }
+        }
+    }
+
+    /// The invoice button: finds the client's email if it's missing, then drafts.
+    fileprivate func startDraft() async {
+        draftMessage = nil
+        if let client = job.client, !client.name.isEmpty, client.email.isEmpty {
+            updatingDraft = true
+            let outcome = await processor.findEmail(for: client, address: job.address)
+            updatingDraft = false
+            if case .choices(let people) = outcome {
+                emailChoices = EmailChoices(people: people)
+                return
+            }
+        }
+        checkThenDraft()
+    }
+
+    /// Drafts right away, or first asks if something's missing (it can still go to drafts).
+    fileprivate func checkThenDraft() {
+        let warnings = InvoiceBuilder.warnings(for: job)
+        if warnings.isEmpty {
+            Task { await updateDraft() }
+        } else {
+            draftWarnings = warnings
+        }
+    }
+
     fileprivate func updateDraft() async {
         updatingDraft = true
         defer { updatingDraft = false }
@@ -246,7 +334,8 @@ extension JobDetailView {
 /// One line item. Tap the arrow to open its details (the "drop-down"); tap the text to edit.
 struct LineItemRow: View {
     let item: LineItem
-    let onEdit: () -> Void
+    /// Tapping the item asks whether to say it again.
+    let onTap: () -> Void
     @State private var expanded = false
 
     var body: some View {
@@ -255,7 +344,6 @@ struct LineItemRow: View {
                 if !item.details.isEmpty { Text(item.details) }
                 Text("Quantity: \(formatQuantity(item.quantity))")
                 Text("Price each: \(item.unitPriceCents.map { Money.format(cents: $0) } ?? "not set")")
-                Button("Edit this item", action: onEdit).font(.title3)
             }
             .font(.body)
             .padding(.vertical, 4)
@@ -275,7 +363,7 @@ struct LineItemRow: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture(perform: onEdit)
+            .onTapGesture(perform: onTap)
         }
     }
 
@@ -284,13 +372,74 @@ struct LineItemRow: View {
     }
 }
 
+/// People who might get the invoice, found in contacts and Gmail.
+struct EmailChoices: Identifiable {
+    let id = UUID()
+    let people: [EmailSuggestion]
+}
+
+/// Several people could get a client's invoice (like Veronica and Earle at Crown Management).
+/// Dad ticks one or more; they're saved on the client, so he's only asked once.
+struct EmailChoiceSheet: View {
+    let clientName: String
+    let people: [EmailSuggestion]
+    let onDone: ([String]) -> Void
+    @State private var picked: [String] = []
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(people) { person in
+                        Button {
+                            if let index = picked.firstIndex(of: person.email) {
+                                picked.remove(at: index)
+                            } else {
+                                picked.append(person.email)
+                            }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(person.name.isEmpty ? person.email : person.name).font(.title3.bold())
+                                    if !person.name.isEmpty { Text(person.email).font(.body) }
+                                }
+                                Spacer()
+                                Image(systemName: picked.contains(person.email) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2)
+                                    .foregroundStyle(.tint)
+                            }
+                            .frame(minHeight: 56)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    Text("Who gets the invoice for \(clientName)? Tap everyone who should get it.")
+                        .font(.title3)
+                        .textCase(nil)
+                } footer: {
+                    Text("None of these? Tap Skip. The email can be added later under ⋯ → Edit client details.")
+                        .font(.body)
+                }
+            }
+            .navigationTitle("Who gets it?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Skip") { onDone([]) } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { onDone(picked) }
+                        .font(.title3.bold())
+                        .disabled(picked.isEmpty)
+                }
+            }
+        }
+    }
+}
+
 struct RecordingRow: View {
     let recording: Recording
     let onRetry: () -> Void
-    /// Words were changed: rewrite this recording's items from them.
-    let onRedo: () -> Void
     let onSayAgain: () -> Void
-    @State private var typing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -301,12 +450,7 @@ struct RecordingRow: View {
                 switch recording.state {
                 case .transcribing, .extracting: ProgressView()
                 case .failed:
-                    HStack {
-                        if recording.transcript.isEmpty {
-                            Button("Type it") { typing = true }.buttonStyle(.bordered)
-                        }
-                        Button("Try again", action: onRetry).buttonStyle(.bordered)
-                    }
+                    Button("Try again", action: onRetry).buttonStyle(.bordered)
                 default: EmptyView()
                 }
             }
@@ -317,60 +461,13 @@ struct RecordingRow: View {
                 Text(recording.lastError).font(.footnote).foregroundStyle(.orange)
             }
             if recording.state == .done {
-                HStack(spacing: 12) {
-                    Button { typing = true } label: {
-                        Label("Fix the words", systemImage: "pencil")
-                    }
-                    Button(action: onSayAgain) {
-                        Label("Fix by talking", systemImage: "mic")
-                    }
+                Button(action: onSayAgain) {
+                    Label("Fix by talking", systemImage: "mic")
                 }
                 .font(.body.bold())
-                // Two buttons in one list row: borderless keeps each tap to its own button.
                 .buttonStyle(.borderless)
                 .padding(.top, 2)
             }
-        }
-        .sheet(isPresented: $typing) {
-            TranscriptEditor(recording: recording, onSave: onRedo)
-        }
-    }
-}
-
-/// Type what was said (when speech-to-text couldn't run) or fix the words it heard.
-/// Saving rewrites this recording's items from the words.
-struct TranscriptEditor: View {
-    let recording: Recording
-    let onSave: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextEditor(text: $text)
-                    .font(.title3)
-                if !recording.transcript.isEmpty {
-                    Text("When you save, the items from this recording are written up again from these words.")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                }
-            }
-                .padding()
-                .onAppear { text = recording.transcript }
-                .navigationTitle("What was said")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") {
-                            recording.transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            dismiss()
-                            onSave()
-                        }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
         }
     }
 }

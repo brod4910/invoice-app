@@ -12,3 +12,10 @@ proxy/.wrangler/
 proxy/.dev.vars
 .DS_Store
 App/Resources/Info.plist
+
+# TestFlight archives (scripts/testflight.sh)
+build/
+Config/testflight.local
+
+# Dad's client list, bundled into the app at build time (never committed)
+Config/monthly-clients.json

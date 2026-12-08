@@ -614,3 +614,56 @@ final class AccountingExportTests: XCTestCase {
             .contains("<a href=\"https://drive.google.com/file/d/abc/view\">Video 1</a>"))
     }
 }
+
+final class ItemFixTests: XCTestCase {
+    func testPriceOnly() {
+        XCTAssertEqual(ItemFix.priceOnly("250"), 25000)
+        XCTAssertEqual(ItemFix.priceOnly("$1,200.50."), 120050)
+        XCTAssertEqual(ItemFix.priceOnly("Make it 250 dollars"), 25000)
+        XCTAssertEqual(ItemFix.priceOnly("The price is $75"), 7500)
+        XCTAssertEqual(ItemFix.priceOnly("It’s 40 bucks"), 4000)
+    }
+
+    func testMoreThanAPrice() {
+        XCTAssertNil(ItemFix.priceOnly("Painted the kitchen for 250"))
+        XCTAssertNil(ItemFix.priceOnly("Two doors at 80 each"))
+        XCTAssertNil(ItemFix.priceOnly("the price"))
+        XCTAssertNil(ItemFix.priceOnly(""))
+    }
+}
+
+final class JobRecordParsingTests: XCTestCase {
+    private let utc = TimeZone(identifier: "UTC")!
+
+    func testRoundTrip() throws {
+        let jobDate = Date(timeIntervalSince1970: 1_795_651_200) // Nov 26, 2026 UTC
+        let record = JobRecord(
+            invoiceNumber: 12,
+            clientName: "Crown Management",
+            address: "123 Oak St, Springfield",
+            jobDate: jobDate,
+            items: [
+                .init(description: "Painted the kitchen: two coats", quantity: 1, unitPriceCents: 120_000),
+                .init(description: "Doors", quantity: 2, unitPriceCents: 8_000),
+                .init(description: "Hauling", quantity: 1, unitPriceCents: nil),
+            ],
+            said: [.init(at: jobDate.addingTimeInterval(15 * 3600 + 45 * 60), text: "Client: Crown Management")],
+            notes: "Gate code 1234"
+        )
+        let parsed = try XCTUnwrap(JobRecord.parse(subject: record.subject, text: record.plainText(timeZone: utc), timeZone: utc))
+        XCTAssertEqual(parsed, record)
+    }
+
+    func testNoClientNoItems() throws {
+        let record = JobRecord(invoiceNumber: 7, clientName: "", address: "", jobDate: Date(timeIntervalSince1970: 1_795_651_200),
+                               items: [], said: [], notes: "")
+        let parsed = try XCTUnwrap(JobRecord.parse(subject: record.subject, text: record.plainText(timeZone: utc), timeZone: utc))
+        XCTAssertEqual(parsed, record)
+    }
+
+    func testNotARecord() {
+        XCTAssertNil(JobRecord.parse(subject: "Invoice #0012 from Dependable", text: ""))
+        XCTAssertEqual(JobRecord.invoiceNumber(inInvoiceSubject: "Invoice #0012 from Dependable"), 12)
+        XCTAssertNil(JobRecord.invoiceNumber(inInvoiceSubject: "Job record for Invoice #0012"))
+    }
+}

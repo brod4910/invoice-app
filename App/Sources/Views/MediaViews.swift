@@ -12,29 +12,21 @@ struct AddMediaButtons: View {
     @State private var importing = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        AdaptiveStack {
             if CameraPicker.isAvailable {
-                Button { showCamera = true } label: {
-                    Label("Camera", systemImage: "camera.fill")
-                        .font(.title3.bold())
-                        .frame(maxWidth: .infinity, minHeight: 64)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                ActionButton(title: "Camera", systemImage: "camera.fill") { showCamera = true }
             }
             PhotosPicker(selection: $picked, maxSelectionCount: 20, matching: .any(of: [.images, .videos])) {
                 Group {
                     if importing {
-                        ProgressView().tint(.white)
+                        ProgressView()
                     } else {
                         Label("Photos", systemImage: "photo.on.rectangle")
                     }
                 }
-                .font(.title3.bold())
-                .frame(maxWidth: .infinity, minHeight: 64)
+                .actionLabel()
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .buttonStyle(.glass)
             .disabled(importing)
         }
         .onChange(of: picked) { _, items in

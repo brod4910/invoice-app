@@ -61,6 +61,8 @@ struct ClientEditor: View {
     @Environment(\.modelContext) private var context
     @State private var name = ""
     @State private var email = ""
+    /// More people who get the invoice too.
+    @State private var otherEmails: [String] = []
     @State private var phone = ""
     @State private var address = ""
 
@@ -73,6 +75,22 @@ struct ClientEditor: View {
                         .keyboardType(.emailAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    ForEach(otherEmails.indices, id: \.self) { index in
+                        HStack {
+                            TextField("Also send to", text: $otherEmails[index])
+                                .keyboardType(.emailAddress)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button { otherEmails.remove(at: index) } label: {
+                                Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Remove this email")
+                        }
+                    }
+                    Button { otherEmails.append("") } label: {
+                        Label("Send to another email too", systemImage: "plus")
+                    }
                     TextField("Phone", text: $phone).keyboardType(.phonePad)
                 }
                 Section("Job") {
@@ -82,6 +100,9 @@ struct ClientEditor: View {
                 }
                 if !email.isEmpty && !EmailAddress.isPlausible(email) {
                     Text("That email address doesn't look right.").foregroundStyle(.orange)
+                }
+                if otherEmails.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !EmailAddress.isPlausible($0) }) {
+                    Text("One of the other email addresses doesn't look right.").foregroundStyle(.orange)
                 }
             }
             .navigationTitle("Client details")
@@ -93,6 +114,7 @@ struct ClientEditor: View {
             .onAppear {
                 name = job.client?.name ?? (job.clientNameHint == "Unknown client" ? "" : job.clientNameHint)
                 email = job.client?.email ?? ""
+                otherEmails = job.client?.otherEmails ?? []
                 phone = job.client?.phone ?? ""
                 address = job.address
             }
@@ -108,6 +130,7 @@ struct ClientEditor: View {
                 job.client = existing
                 // Keep their saved email and phone unless something new was typed.
                 if email.trimmingCharacters(in: .whitespaces).isEmpty { email = existing.email }
+                if otherEmails.allSatisfy({ $0.trimmingCharacters(in: .whitespaces).isEmpty }) { otherEmails = existing.otherEmails }
                 if phone.isEmpty { phone = existing.phone }
             } else {
                 let client = Client(name: trimmed)
@@ -118,6 +141,7 @@ struct ClientEditor: View {
         if let client = job.client {
             client.name = trimmed
             client.email = email.trimmingCharacters(in: .whitespaces)
+            client.otherEmails = otherEmails.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             client.phone = phone
         }
         job.address = address

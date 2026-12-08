@@ -1,6 +1,6 @@
 name: InvoiceApp
 options:
-  bundleIdPrefix: com.example.invoiceapp
+  bundleIdPrefix: com.dependable
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
@@ -17,6 +17,10 @@ targets:
     sources:
       - App/Sources
       - App/Assets.xcassets
+      # Spoken questions for the recorder, made by scripts/generate-voice-prompts.py.
+      - path: App/Resources/Prompts
+        buildPhase: resources
+        optional: true
     dependencies:
       - package: InvoiceCore
     settings:
@@ -26,10 +30,11 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "1.0"
-        # Raise by 1 for every TestFlight upload (App Store Connect rejects a repeated build number).
+        # scripts/testflight.sh sets a new build number (date + time) on every upload.
         CURRENT_PROJECT_VERSION: "1"
         GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_KEY_CFBundleDisplayName: Invoices
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait

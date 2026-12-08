@@ -7,6 +7,12 @@ import SwiftUI
 struct RecordingView: View {
     /// nil starts a new job; otherwise clips are added to this job.
     let existingJob: Job?
+    /// "Fix by talking": the recording to say again. The new clip replaces it.
+    var replacing: Recording? = nil
+    /// Set when saying just the client or the address again from the job screen.
+    var answering: GuidedAnswer.Kind? = nil
+    /// Set when saying one item again from the job screen.
+    var fixingItem: LineItem? = nil
     /// Called with the job the clips went into (nil if nothing was recorded).
     let onFinish: (Job?) -> Void
 
@@ -20,6 +26,15 @@ struct RecordingView: View {
     @State private var step: Step = .job
     @State private var spokenStep: Step?
     @State private var speaking = false
+    /// True until the correcting clip is saved; "keep talking" after that adds as usual.
+    @State private var fixMode = false
+    /// The recording being fixed, if any.
+    @State private var fixing: Recording?
+    /// Kept apart from `fixing`: the old recording is removed once the new one is written up.
+    @State private var fixKind: GuidedAnswer.Kind?
+    @State private var spokeFixPrompt = false
+    /// The item being said again. Kept as an id: the item may change or be deleted meanwhile.
+    @State private var fixItemID: UUID?
 
     enum Phase { case recording, saved, nothingHeard }
 
@@ -52,6 +67,15 @@ struct RecordingView: View {
             }
         }
 
+        /// The bundled voice clip of `spoken` (App/Resources/Prompts, made by scripts/generate-voice-prompts.py).
+        var clipName: String {
+            switch self {
+            case .client: "prompt-client"
+            case .address: "prompt-address"
+            case .job: "prompt-job"
+            }
+        }
+
         var kind: GuidedAnswer.Kind? {
             switch self {
             case .client: .client
@@ -70,6 +94,8 @@ struct RecordingView: View {
     }
 
     private var guided: Bool { existingJob == nil && talkMeThrough }
+    /// Saying the client or address again: the question is asked out loud first.
+    private var speaksFixPrompt: Bool { (fixKind != nil || fixItemID != nil) && talkMeThrough }
 
     var body: some View {
         VStack(spacing: 32) {
@@ -84,19 +110,27 @@ struct RecordingView: View {
         .background(Color(.systemBackground))
         .onAppear {
             job = existingJob
+            fixMode = replacing != nil || answering != nil || fixingItem != nil
+            fixItemID = fixingItem?.id
+            fixing = replacing
+            fixKind = replacing?.guidedKind ?? answering
             step = guided ? .client : .job
             begin()
         }
-        .onDisappear { prompt.stop() }
+        .onDisappear {
+            prompt.stop()
+            recorder.discardPrepared()
+        }
         .interactiveDismissDisabled()
     }
 
     private var recordingBody: some View {
         VStack(spacing: 32) {
-            Text(guided ? step.title : recorder.state == .paused ? "Paused" : "Listening…")
+            Text(fixMode ? fixTitle : guided ? step.title : recorder.state == .paused ? "Paused" : "Listening…")
                 .font(.largeTitle.bold())
                 .multilineTextAlignment(.center)
-            Text(guided ? (speaking ? "Listen…" : recorder.state == .paused ? "Paused" : step.hint)
+            Text(fixMode ? (speaking ? "Listen…" : recorder.state == .paused ? "Paused" : fixHint)
+                 : guided ? (speaking ? "Listen…" : recorder.state == .paused ? "Paused" : step.hint)
                  : existingJob == nil && job == nil ? "Say who the job was for, what you did, and what each part costs."
                  : "Add anything you forgot, or fix something. For example: \"the floor was 200\".")
                 .font(.title3)
@@ -155,6 +189,37 @@ struct RecordingView: View {
         }
     }
 
+    private var fixTitle: String {
+        if fixItemID != nil { return "Fix this item" }
+        return switch fixKind {
+        case .client: "Who is the client?"
+        case .address: "What's the address?"
+        case nil: "Say it again"
+        }
+    }
+
+    private var fixHint: String {
+        if fixItemID != nil { return "Say the item and its price again, or just the new price. Then tap Stop." }
+        return switch fixKind {
+        case .client: "Say their name again, then tap Stop. It replaces the client."
+        case .address: "Say the address again, then tap Stop. It replaces the address."
+        case nil: "Say this part again the right way, then tap Stop. It replaces what you said before."
+        }
+    }
+
+    /// Asked out loud when saying the client or address again; bundled clips made by
+    /// scripts/generate-voice-prompts.py (same text there).
+    private var fixSpoken: (text: String, clip: String)? {
+        if fixItemID != nil {
+            return ("Say the item and its price again, or just the new price. Then tap Stop.", "fix-item")
+        }
+        return switch fixKind {
+        case .client: ("Who is the client? Say their name, then tap Stop.", "fix-client")
+        case .address: ("What is the address? Say it, then tap Stop.", "fix-address")
+        case nil: nil
+        }
+    }
+
     private var savedBody: some View {
         VStack(spacing: 32) {
             Spacer()
@@ -210,16 +275,33 @@ struct RecordingView: View {
 
     private func begin() {
         Task {
+            do {
+                // Turn the microphone on while the question is still being asked (the slow part),
+                // in the same audio mode as the voice and chime so nothing switches in between.
+                try await recorder.prepare(withSpokenPrompts: true)
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
             // Ask the question out loud once per step, then listen.
             if guided, spokenStep != step {
                 spokenStep = step
                 speaking = true
-                await prompt.say(step.spoken)
+                await prompt.say(step.spoken, clip: step.clipName)
+                speaking = false
+            } else if fixMode, speaksFixPrompt, !spokeFixPrompt, let fix = fixSpoken {
+                spokeFixPrompt = true
+                speaking = true
+                await prompt.say(fix.text, clip: fix.clip)
                 speaking = false
             }
             do {
-                try await recorder.start(withSpokenPrompts: guided)
+                // Recording starts first and the chime plays over it, so the mic is already on
+                // when the chime ends and his first words are never cut off. The chime's moment
+                // isn't counted when checking whether anything was said.
+                try await recorder.start(withSpokenPrompts: true, ignoringFirst: 0.6)
                 errorMessage = nil
+                await prompt.chime()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -260,7 +342,12 @@ struct RecordingView: View {
         // The job may have been removed meanwhile (an earlier clip turned out to be silence).
         if let current = job, current.isGone { job = nil }
         if let job {
-            processor.add(fileName: fileName, duration: duration, to: job, answering: kind)
+            processor.add(fileName: fileName, duration: duration, to: job,
+                          answering: kind ?? (fixMode ? fixKind : nil), replacing: fixing,
+                          fixingItem: fixMode ? fixItemID : nil)
+            fixMode = false
+            fixing = nil
+            fixItemID = nil
         } else {
             job = processor.startNewJob(fileName: fileName, duration: duration, answering: kind)
         }

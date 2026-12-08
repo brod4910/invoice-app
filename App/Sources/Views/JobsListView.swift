@@ -30,8 +30,10 @@ struct JobsListView: View {
             }
 
             ForEach(jobs) { job in
-                NavigationLink { JobDetailView(job: job) } label: { JobCard(job: job) }
+                JobCardLink(job: job)
                     .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button { deletingJob = job } label: { Label("Delete", systemImage: "trash") }
                             .tint(.red)
@@ -39,6 +41,8 @@ struct JobsListView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("All jobs")
         .overlay {
             if jobs.isEmpty {
