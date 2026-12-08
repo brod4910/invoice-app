@@ -16,6 +16,8 @@ Rules:
 - If a correction is spoken ("no wait, it was three hours"), use the corrected value.
 - Write spoken email addresses in normal form ("mary at gmail dot com" is mary@gmail.com). Use null for anything not mentioned.
 - If the client's name sounds like one of the known clients, use the known spelling exactly.
+- Known properties are buildings he works at regularly, each with a code, address, owner and unit list. If the work was at one of them (by address, street name, building name or owner), set property to its code exactly as listed; otherwise null. Never guess between two properties: use null and say why in notes.
+- If an item was for a specific unit or apartment ("unit 4", "apartment 2B", "the upstairs one" when that is a listed unit), set unit to that unit's name as written in the property's unit list, or as said if it isn't listed. Use null for work on the whole property or when no unit is said. When he lists work for several units, make separate items per unit.
 - Existing items are already on this job, numbered, with their prices. Do not repeat them; return only new items.
 - If the speaker corrects an existing item ("instead of kitchen I meant living room", "make that 350", "take the gutters off"), add an entry to changes with its item_number and only the corrected fields: new_description is the whole item reworded with the correction made, new_unit_price_cents and new_quantity are the corrected values, and remove is true only if they say to take it off. Leave the others null or false. Do not also add it to items. Use an empty changes array when nothing is corrected.
 - A short follow-up recording that only gives a price, quantity or other detail for something already on the job ("the floor was 200", "floor 200 dollars") is a change to that item, not a new item.
@@ -25,6 +27,9 @@ export function buildUserMessage(req: ExtractionRequest): string {
   const parts: string[] = [];
   if (req.known_clients.length > 0) {
     parts.push(`<known_clients>\n${req.known_clients.join("\n")}\n</known_clients>`);
+  }
+  if (req.known_properties.length > 0) {
+    parts.push(`<known_properties>\n${req.known_properties.join("\n")}\n</known_properties>`);
   }
   if (req.existing_items.length > 0) {
     parts.push(`<existing_items>\n${req.existing_items.join("\n")}\n</existing_items>`);

@@ -83,7 +83,7 @@ struct InvoicePreviewView: View {
 }
 
 /// Shows the exact PDF that will be attached.
-private struct PDFPreview: UIViewRepresentable {
+struct PDFPreview: UIViewRepresentable {
     let data: Data
 
     func makeUIView(context: Context) -> PDFView {

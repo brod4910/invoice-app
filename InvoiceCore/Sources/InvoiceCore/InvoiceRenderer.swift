@@ -10,18 +10,32 @@ public enum InvoiceRenderer {
         let right = "text-align:right;white-space:nowrap;"
 
         var rows = ""
-        for line in doc.lines {
-            let details = line.details.flatMap { $0.isEmpty ? nil : $0 }
-                .map { "<div style=\"color:#666;font-size:13px;margin-top:2px;\">\(escape($0))</div>" } ?? ""
-            rows += """
-            <tr>
-              <td style="\(cell)">\(escape(line.description))\(details)</td>
-              <td style="\(cell)\(right)">\(formatQuantity(line.quantity))</td>
-              <td style="\(cell)\(right)">\(Money.format(cents: line.unitPriceCents))</td>
-              <td style="\(cell)\(right)">\(Money.format(cents: line.totalCents))</td>
-            </tr>
+        for section in doc.sections {
+            if let title = section.title {
+                rows += """
+                <tr>
+                  <td colspan="4" style="padding:14px 6px 6px;font-weight:bold;font-size:16px;border-bottom:2px solid #ccc;">\(escape(title))</td>
+                </tr>
 
-            """
+                """
+            }
+            for line in section.lines {
+                let details = line.details.flatMap { $0.isEmpty ? nil : $0 }
+                    .map { "<div style=\"color:#666;font-size:13px;margin-top:2px;\">\(escape($0))</div>" } ?? ""
+                rows += """
+                <tr>
+                  <td style="\(cell)">\(escape(line.description))\(details)</td>
+                  <td style="\(cell)\(right)">\(formatQuantity(line.quantity))</td>
+                  <td style="\(cell)\(right)">\(Money.format(cents: line.unitPriceCents))</td>
+                  <td style="\(cell)\(right)">\(Money.format(cents: line.totalCents))</td>
+                </tr>
+
+                """
+            }
+            if doc.isGrouped, section.title != nil {
+                let subtotal = section.lines.reduce(0) { $0 + $1.totalCents }
+                rows += totalRow("\(section.title ?? "") total", Money.format(cents: subtotal), bold: false)
+            }
         }
 
         var totals = ""
@@ -83,9 +97,15 @@ public enum InvoiceRenderer {
         if let address = doc.jobAddress, !address.isEmpty { out.append(address) }
         if let title = doc.jobTitle, !title.isEmpty { out.append("Job: \(title)") }
         out.append("")
-        for line in doc.lines {
-            out.append("- \(line.description): \(formatQuantity(line.quantity)) x \(Money.format(cents: line.unitPriceCents)) = \(Money.format(cents: line.totalCents))")
-            if let details = line.details, !details.isEmpty { out.append("    \(details)") }
+        for section in doc.sections {
+            if let title = section.title { out.append(""); out.append(title.uppercased()) }
+            for line in section.lines {
+                out.append("- \(line.description): \(formatQuantity(line.quantity)) x \(Money.format(cents: line.unitPriceCents)) = \(Money.format(cents: line.totalCents))")
+                if let details = line.details, !details.isEmpty { out.append("    \(details)") }
+            }
+            if doc.isGrouped, let title = section.title {
+                out.append("  \(title) total: \(Money.format(cents: section.lines.reduce(0) { $0 + $1.totalCents }))")
+            }
         }
         out.append("")
         if doc.taxCents > 0 {

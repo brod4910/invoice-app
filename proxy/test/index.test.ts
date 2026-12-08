@@ -12,7 +12,8 @@ const sample = {
   client_phone: null,
   job_address: "12 Oak St",
   job_title: "Fence repair",
-  items: [{ description: "Replace fence boards", quantity: 12, unit_price_cents: 1500, details: "Cedar" }],
+  property: null,
+  items: [{ description: "Replace fence boards", quantity: 12, unit_price_cents: 1500, details: "Cedar", unit: null }],
   notes: null,
   changes: [],
 };
@@ -67,7 +68,7 @@ describe("handleRequest", () => {
       return sample;
     };
     await handleRequest(req({ transcript: "x" }), env, spy);
-    expect(seen).toEqual({ transcript: "x", existing_items: [], known_clients: [] });
+    expect(seen).toEqual({ transcript: "x", existing_items: [], known_clients: [], known_properties: [] });
   });
 });
 
@@ -75,9 +76,19 @@ describe("schema and prompt", () => {
   it("accepts a null price", () => {
     const parsed = ExtractionSchema.parse({
       ...sample,
-      items: [{ description: "Haul debris", quantity: 1, unit_price_cents: null, details: null }],
+      items: [{ description: "Haul debris", quantity: 1, unit_price_cents: null, details: null, unit: null }],
     });
     expect(parsed.items[0].unit_price_cents).toBeNull();
+  });
+
+  it("accepts a property code and a unit per item", () => {
+    const parsed = ExtractionSchema.parse({
+      ...sample,
+      property: "P2",
+      items: [{ description: "Replace faucet", quantity: 1, unit_price_cents: 12000, details: null, unit: "2B" }],
+    });
+    expect(parsed.property).toBe("P2");
+    expect(parsed.items[0].unit).toBe("2B");
   });
 
   it("accepts a spoken correction to an existing item", () => {
@@ -90,10 +101,16 @@ describe("schema and prompt", () => {
   });
 
   it("includes known clients and existing items only when present", () => {
-    const withAll = buildUserMessage({ transcript: "t", existing_items: ["Paint door"], known_clients: ["Mary Johnson"] });
+    const withAll = buildUserMessage({
+      transcript: "t",
+      existing_items: ["Paint door"],
+      known_clients: ["Mary Johnson"],
+      known_properties: ["P1: 12 Oak St (Mary Johnson). Units: 1, 2B"],
+    });
     expect(withAll).toContain("<known_clients>\nMary Johnson");
+    expect(withAll).toContain("<known_properties>\nP1: 12 Oak St (Mary Johnson). Units: 1, 2B");
     expect(withAll).toContain("<existing_items>\nPaint door");
-    const bare = buildUserMessage({ transcript: "t", existing_items: [], known_clients: [] });
+    const bare = buildUserMessage({ transcript: "t", existing_items: [], known_clients: [], known_properties: [] });
     expect(bare).toBe("<transcript>\nt\n</transcript>");
   });
 });
