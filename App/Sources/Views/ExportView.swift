@@ -5,6 +5,7 @@ import SwiftUI
 /// Makes two spreadsheet (CSV) files for the accountant: invoices and line items.
 struct ExportView: View {
     @Query(sort: \Job.jobDate) private var jobs: [Job]
+    @Query(sort: \MonthlyInvoice.month) private var monthlyInvoices: [MonthlyInvoice]
     @State private var range: Range = .thisMonth
     @State private var customStart = Calendar.current.date(byAdding: .month, value: -1, to: Date()) ?? Date()
     @State private var customEnd = Date()
@@ -34,15 +35,15 @@ struct ExportView: View {
                     DatePicker("To", selection: $customEnd, displayedComponents: .date)
                 }
                 Toggle("Only jobs already invoiced", isOn: $onlyInvoiced)
-                let selected = selectedJobs
-                Text("\(selected.count) job\(selected.count == 1 ? "" : "s"), \(Money.format(cents: selected.reduce(0) { $0 + $1.totalCents })) before tax")
+                let selected = exportRows
+                Text("\(selected.count) invoice\(selected.count == 1 ? "" : "s") or job\(selected.count == 1 ? "" : "s"), \(Money.format(cents: selected.reduce(0) { $0 + $1.subtotalCents })) before tax")
                     .foregroundStyle(.secondary)
             }
 
             Section {
                 Button("Create spreadsheet files") { createFiles() }
                     .font(.title3.bold())
-                    .disabled(selectedJobs.isEmpty)
+                    .disabled(exportRows.isEmpty)
                 if !files.isEmpty {
                     ShareLink(items: files) {
                         Label("Share or save the files", systemImage: "square.and.arrow.up").font(.title3)
@@ -97,27 +98,64 @@ struct ExportView: View {
         return jobs.filter { job in
             job.jobDate >= window.start && job.jobDate < window.end
                 && !job.items.isEmpty
+                // Work billed on a monthly invoice is counted with that invoice instead.
+                && job.monthlyInvoice == nil
                 && (!onlyInvoiced || job.latestInvoice != nil)
         }
     }
 
-    private func createFiles() {
-        let export = selectedJobs.map { job in
-            ExportJob(
-                invoiceNumber: job.latestInvoice?.number,
-                date: job.jobDate,
-                client: job.client?.name ?? (job.clientNameHint == "Unknown client" ? "" : job.clientNameHint),
-                email: job.client?.email ?? "",
-                address: job.displayAddress,
-                job: job.title,
-                status: job.status.label,
-                lines: job.sortedItems.map {
-                    ExportLine(description: $0.itemDescription, details: $0.details, quantity: $0.quantity, unitPriceCents: $0.unitPriceCents)
+    /// Monthly property invoices in Gmail whose month falls in the dates chosen.
+    private var selectedMonthly: [MonthlyInvoice] {
+        let window = interval
+        return monthlyInvoices.filter { invoice in
+            invoice.month >= window.start && invoice.month < window.end
+                && !invoice.gmailDraftID.isEmpty && !invoice.skipped && invoice.property != nil
+        }
+    }
+
+    private var exportRows: [ExportJob] {
+        let monthly: [ExportJob] = selectedMonthly.compactMap { invoice in
+            guard let property = invoice.property else { return nil }
+            let jobs = MonthlyInvoiceBuilder.jobs(for: property, month: invoice.month)
+            let doc = MonthlyInvoiceBuilder.document(property: property, month: invoice.month, jobs: jobs, number: invoice.number)
+            return ExportJob(
+                invoiceNumber: invoice.number,
+                date: MonthlyBilling.billingDay(invoice.month),
+                client: doc.clientName,
+                email: property.client?.email ?? "",
+                address: property.address,
+                job: doc.jobTitle ?? "",
+                status: invoice.sent ? "Sent" : "Invoiced",
+                lines: doc.lines.map { line in
+                    let unit = line.group.map { group in "\(group): " } ?? ""
+                    return ExportLine(description: unit + line.description, details: line.details ?? "", quantity: line.quantity, unitPriceCents: line.unitPriceCents)
                 },
-                whatWasSaid: job.sortedRecordings.map(\.transcript).filter { !$0.isEmpty }.joined(separator: "\n\n"),
-                notes: job.notes
+                whatWasSaid: jobs.flatMap(\.sortedRecordings).map(\.transcript).filter { !$0.isEmpty }.joined(separator: "\n\n"),
+                notes: jobs.map(\.notes).filter { !$0.isEmpty }.joined(separator: "\n")
             )
         }
+        return selectedJobs.map(exportRow) + monthly
+    }
+
+    private func exportRow(_ job: Job) -> ExportJob {
+        ExportJob(
+            invoiceNumber: job.latestInvoice?.number,
+            date: job.jobDate,
+            client: job.client?.name ?? (job.clientNameHint == "Unknown client" ? "" : job.clientNameHint),
+            email: job.client?.email ?? "",
+            address: job.displayAddress,
+            job: job.title,
+            status: job.status.label,
+            lines: job.sortedItems.map {
+                ExportLine(description: $0.itemDescription, details: $0.details, quantity: $0.quantity, unitPriceCents: $0.unitPriceCents)
+            },
+            whatWasSaid: job.sortedRecordings.map(\.transcript).filter { !$0.isEmpty }.joined(separator: "\n\n"),
+            notes: job.notes
+        )
+    }
+
+    private func createFiles() {
+        let export = exportRows
         let tax = BusinessSettings.info.taxRatePercent
         let label = filenameLabel
         do {

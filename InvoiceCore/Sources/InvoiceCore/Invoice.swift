@@ -35,12 +35,16 @@ public struct InvoiceLine: Equatable, Sendable {
     public var details: String?
     public var quantity: Double
     public var unitPriceCents: Int
+    /// The unit this line is for on a monthly property invoice ("Unit 2B"). Lines with the same
+    /// group sit together under a heading with a subtotal. nil: no heading (or the whole property).
+    public var group: String?
 
-    public init(description: String, details: String? = nil, quantity: Double, unitPriceCents: Int) {
+    public init(description: String, details: String? = nil, quantity: Double, unitPriceCents: Int, group: String? = nil) {
         self.description = description
         self.details = details
         self.quantity = quantity
         self.unitPriceCents = unitPriceCents
+        self.group = group
     }
 
     public var totalCents: Int { Money.lineTotal(quantity: quantity, unitPriceCents: unitPriceCents) }
@@ -80,6 +84,26 @@ public struct InvoiceDocument: Equatable, Sendable {
     }
 
     public var subtotalCents: Int { lines.reduce(0) { $0 + $1.totalCents } }
+
+    /// True when the lines are split by unit (a monthly property invoice).
+    public var isGrouped: Bool { lines.contains { !($0.group ?? "").isEmpty } }
+
+    /// Runs of consecutive lines that share a group, in order. Ungrouped lines are titled
+    /// "Whole property" when other lines are grouped.
+    public var sections: [(title: String?, lines: [InvoiceLine])] {
+        var out: [(title: String?, lines: [InvoiceLine])] = []
+        for line in lines {
+            let group = (line.group ?? "").isEmpty ? nil : line.group
+            if let last = out.last, last.title == (group ?? (isGrouped ? Self.wholeProperty : nil)) {
+                out[out.count - 1].lines.append(line)
+            } else {
+                out.append((title: group ?? (isGrouped ? Self.wholeProperty : nil), lines: [line]))
+            }
+        }
+        return out
+    }
+
+    public static let wholeProperty = "Whole property"
 
     public var taxCents: Int {
         guard business.taxRatePercent > 0 else { return 0 }

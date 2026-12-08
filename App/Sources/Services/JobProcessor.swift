@@ -74,6 +74,9 @@ final class JobProcessor {
             let keep = group.max { $0.jobs.count < $1.jobs.count }!
             for other in group where other.id != keep.id {
                 for job in other.jobs { job.client = keep }
+                for property in other.properties { property.client = keep }
+                // Save the moves first so deleting the duplicate can't take its properties with it.
+                try? context.save()
                 if keep.email.isEmpty { keep.email = other.email }
                 if keep.phone.isEmpty { keep.phone = other.phone }
                 if keep.address.isEmpty { keep.address = other.address }
@@ -147,15 +150,18 @@ final class JobProcessor {
             let existing = current.map {
                 ExistingItem(description: $0.itemDescription, unitPriceCents: $0.unitPriceCents, quantity: $0.quantity)
             }
+            // Regular places, numbered, so Claude can say which one the work was at.
+            let catalog = propertyCatalog()
             let request = ExtractionRequest(
                 transcript: recording.transcript,
                 existingItems: ExistingItem.numberedList(existing),
-                knownClients: knownClientNames()
+                knownClients: knownClientNames(),
+                knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
             )
             let result = try await ExtractionClient.extract(request, existing: existing)
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
-            apply(result, to: job, from: recording)
+            apply(result, to: job, from: recording, catalog: catalog)
             recording.state = .done
             recording.lastError = ""
         } catch {
@@ -195,9 +201,16 @@ final class JobProcessor {
         }
     }
 
-    private func apply(_ result: ExtractionResult, to job: Job, from recording: Recording) {
+    private func apply(_ result: ExtractionResult, to job: Job, from recording: Recording, catalog: [(property: ClientProperty, entry: PropertyEntry)] = []) {
         if job.address.isEmpty, let address = result.jobAddress { job.address = address }
+        // A known property settles the client too, even when the name was unclear or not said.
+        if job.property == nil, let entry = PropertyCatalog.entry(forCode: result.property, in: catalog.map({ $0.entry })),
+           let picked = catalog.first(where: { $0.entry.id == entry.id })?.property,
+           job.client == nil || job.client?.id == picked.client?.id {
+            place(job, at: picked)
+        }
         if job.client == nil { resolveClient(for: job, spokenName: result.clientName) }
+        if job.property == nil { resolveProperty(for: job) }
         if let client = job.client {
             if client.email.isEmpty, let email = result.clientEmail { client.email = email }
             if client.phone.isEmpty, let phone = result.clientPhone { client.phone = phone }
@@ -220,6 +233,7 @@ final class JobProcessor {
                 sortIndex: next,
                 sourceRecordingID: recording.id
             )
+            line.unitLabel = PropertyCatalog.unit(item.unit, listed: job.property?.unitNames ?? []) ?? ""
             context.insert(line)
             line.job = job
             next += 1
@@ -247,6 +261,58 @@ final class JobProcessor {
         return outcome
     }
 
+    /// Every property, in a fixed order, with what Claude is shown about it.
+    private func propertyCatalog() -> [(property: ClientProperty, entry: PropertyEntry)] {
+        let all = (try? context.fetch(FetchDescriptor<ClientProperty>())) ?? []
+        return all
+            .filter { !$0.address.isEmpty || !$0.name.isEmpty }
+            .sorted { ($0.client?.name ?? "", $0.displayName) < ($1.client?.name ?? "", $1.displayName) }
+            .map { property in
+                (property: property,
+                 entry: PropertyEntry(id: property.id, name: property.name, address: property.address,
+                                      clientName: property.client?.name ?? "", units: property.unitNames))
+            }
+    }
+
+    private func place(_ job: Job, at property: ClientProperty) {
+        job.property = property
+        if job.client == nil, let client = property.client {
+            job.client = client
+            job.clientNameHint = ""
+        }
+        if job.address.isEmpty { job.address = property.address }
+    }
+
+    /// Finds which of the client's places the job was at, from its address. A new address
+    /// becomes a new (not monthly) property of the client, so it's known next time. With no
+    /// address, a client with just one place gets that one; otherwise the job screen asks.
+    func resolveProperty(for job: Job) {
+        guard job.property == nil, let client = job.client else { return }
+        let places = client.properties.filter { !$0.isGone }
+        if !job.address.trimmingCharacters(in: .whitespaces).isEmpty {
+            if let match = places.first(where: { AddressMatching.same($0.address, job.address) }) {
+                place(job, at: match)
+            } else {
+                let property = ClientProperty(address: job.address)
+                context.insert(property)
+                property.client = client
+                place(job, at: property)
+            }
+        } else if places.count == 1, let only = places.first {
+            place(job, at: only)
+        }
+    }
+
+    /// Gives existing jobs their property, from the address they were recorded with. Safe to run
+    /// every launch: jobs that already have one are left alone.
+    func assignPropertiesToPastJobs() {
+        let jobs = (try? context.fetch(FetchDescriptor<Job>())) ?? []
+        for job in jobs where job.property == nil && job.client != nil && !job.address.isEmpty {
+            resolveProperty(for: job)
+        }
+        try? context.save()
+    }
+
     private func knownClientNames() -> [String] {
         ((try? context.fetch(FetchDescriptor<Client>())) ?? []).map(\.name)
     }
@@ -262,6 +328,7 @@ final class JobProcessor {
                 id: client.id,
                 name: client.name,
                 addresses: client.jobs.filter { $0.id != job.id }.map(\.address) + [client.address]
+                    + client.properties.map(\.address)
             )
         }
         var name = spokenName?.trimmingCharacters(in: .whitespaces) ?? ""

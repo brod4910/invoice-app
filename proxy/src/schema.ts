@@ -7,12 +7,16 @@ export const ExtractionSchema = z.object({
   client_phone: z.string().nullable(),
   job_address: z.string().nullable(),
   job_title: z.string().nullable(),
+  /** The code of the known property the work was at ("P3"), or null if none fits. */
+  property: z.string().nullable(),
   items: z.array(
     z.object({
       description: z.string(),
       quantity: z.number(),
       unit_price_cents: z.number().int().nullable(),
       details: z.string().nullable(),
+      /** The unit or apartment the item was for, spelled as in the property's unit list; null for the whole property. */
+      unit: z.string().nullable(),
     }),
   ),
   notes: z.string().nullable(),
@@ -34,6 +38,8 @@ export const ExtractionRequestSchema = z.object({
   transcript: z.string().min(1).max(20_000),
   existing_items: z.array(z.string().max(500)).max(200).default([]),
   known_clients: z.array(z.string().max(200)).max(1000).default([]),
+  /** "P3: 123 Oak St (Crown Management). Units: 1, 2, 2B" */
+  known_properties: z.array(z.string().max(2000)).max(1000).default([]),
 });
 
 export type ExtractionRequest = z.infer<typeof ExtractionRequestSchema>;

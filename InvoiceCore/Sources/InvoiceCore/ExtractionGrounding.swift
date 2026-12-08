@@ -106,13 +106,17 @@ public enum ExtractionGrounding {
         let said = " " + tokensAllLengths(transcript).joined(separator: " ") + " "
         guard wholeJobCues.contains(where: { said.contains(" \($0) ") }) else { return result }
 
+        // Work for different units has different prices on a monthly invoice; don't fold it together.
+        let units = Set(result.items.map { $0.unit ?? "" })
+        guard units.count == 1 else { return result }
         let details = result.items.compactMap(\.details).filter { !$0.isEmpty }
         var out = result
         out.items = [ExtractedItem(
             description: joinWork(result.items.map(\.description)),
             quantity: 1,
             unitPriceCents: only.unitPriceCents,
-            details: details.isEmpty ? nil : details.joined(separator: "; ")
+            details: details.isEmpty ? nil : details.joined(separator: "; "),
+            unit: only.unit
         )]
         return out
     }

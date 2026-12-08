@@ -11,6 +11,7 @@ enum JobMerger {
 
         target.jobDate = min(target.jobDate, source.jobDate)
         if target.client == nil { target.client = source.client }
+        if target.property == nil, source.property?.client?.id == target.client?.id { target.property = source.property }
         if target.title.isEmpty { target.title = source.title }
         if target.address.isEmpty { target.address = source.address }
         if !source.notes.isEmpty {
