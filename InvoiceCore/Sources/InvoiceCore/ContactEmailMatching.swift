@@ -1,6 +1,6 @@
 import Foundation
 
-/// A contact found in Google Contacts or on the phone.
+/// A contact found in Google Contacts.
 public struct ContactCandidate: Equatable, Sendable {
     /// Person name and/or company name.
     public var names: [String]

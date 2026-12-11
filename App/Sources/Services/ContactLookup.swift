@@ -1,9 +1,8 @@
-import Contacts
 import Foundation
 import InvoiceCore
 
-/// Finds a client's email: Google Contacts by name (saved contacts and people Dad has emailed),
-/// then the iPhone's contacts. If that isn't clear, it searches Dad's Gmail for the client and the
+/// Finds a client's email: Google Contacts by name (saved contacts and people Dad has emailed).
+/// The iPhone's own contacts are not searched. If that isn't clear, it searches Dad's Gmail for the client and the
 /// job address and asks Claude which of those people, or the people he emails most, are the
 /// client. Read-only. Fills in an email only when it's clear; otherwise offers choices.
 @MainActor
@@ -23,7 +22,7 @@ enum ContactLookup {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .none }
         // A saved contact with exactly this name settles it without searching mail.
-        let contacts = await googleCandidates(trimmed) + phoneCandidates(trimmed)
+        let contacts = await googleCandidates(trimmed)
         let fromContacts = ContactEmailMatching.localSuggestions(name: trimmed, contacts: contacts, mails: [], ownEmail: ownEmail)
         if let clear = ContactEmailMatching.clearChoice(fromContacts) { return .found(clear) }
 
@@ -192,30 +191,5 @@ enum ContactLookup {
             let organizations: [Organization]?
         }
         let results: [Result]?
-    }
-
-    // MARK: iPhone contacts
-
-    private static func phoneCandidates(_ name: String) async -> [ContactCandidate] {
-        switch CNContactStore.authorizationStatus(for: .contacts) {
-        case .notDetermined:
-            guard (try? await CNContactStore().requestAccess(for: .contacts)) == true else { return [] }
-        case .authorized, .limited:
-            break
-        default:
-            return []
-        }
-        return await Task.detached(priority: .userInitiated) {
-            let keys = [CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey,
-                        CNContactEmailAddressesKey] as [CNKeyDescriptor]
-            let contacts = (try? CNContactStore().unifiedContacts(
-                matching: CNContact.predicateForContacts(matchingName: name), keysToFetch: keys)) ?? []
-            return contacts.map { contact in
-                ContactCandidate(
-                    names: ["\(contact.givenName) \(contact.familyName)", contact.organizationName],
-                    emails: contact.emailAddresses.map { $0.value as String }
-                )
-            }
-        }.value
     }
 }
