@@ -33,6 +33,7 @@ struct InvoiceApp: App {
                     processor.assignPropertiesToPastJobs()
                     MediaImporter.removeOrphanedFiles(context: container.mainContext)
                     await processor.retryPending()
+                    await processor.tidyOldNotes()
                     await MailDirectoryStore.shared.refreshIfNeeded()
                 }
         }

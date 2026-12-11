@@ -282,20 +282,40 @@ final class JobProcessor {
     /// is out of date once a later recording gives the prices. Claude decides which notes the
     /// job has since settled; without a connection every note is kept. Transcripts are never
     /// changed. Jobs with no recordings (typed in, or restored from Gmail) keep their notes.
-    func refreshNotes(of job: Job) async {
+    /// Returns false when Claude couldn't be reached (every note was kept as it was).
+    @discardableResult
+    func refreshNotes(of job: Job) async -> Bool {
+        // One entry per line: notes from before they were kept per recording are one block
+        // of lines from several recordings, and each line is judged on its own.
         func collected() -> [String] {
             job.sortedRecordings.filter { !$0.isDeleted }
-                .map { $0.notes.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .flatMap { $0.notes.split(separator: "\n") }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
         }
-        guard !job.isGone, job.recordings.contains(where: { !$0.isDeleted }) else { return }
+        guard !job.isGone, job.recordings.contains(where: { !$0.isDeleted }) else { return true }
         let notes = collected()
         var stillApply: [String]? = []
         if !notes.isEmpty { stillApply = await NotesTidier.tidy(notes, for: job) }
         // Another recording changed the notes meanwhile: its own refresh will finish the job.
-        guard !job.isGone, collected() == notes else { return }
+        guard !job.isGone, collected() == notes else { return true }
         job.notes = (stillApply ?? notes).joined(separator: "\n")
         try? context.save()
+        return stillApply != nil
+    }
+
+    /// Tidies the notes of jobs recorded before notes were kept up to date, so old notes such as
+    /// "No prices were mentioned" go once the job has its prices, without waiting for a new
+    /// recording or a new draft. Runs at launch until Claude has been reached for every job.
+    func tidyOldNotes() async {
+        let doneKey = "cleanup.tidyOldNotes.v1"
+        guard !UserDefaults.standard.bool(forKey: doneKey) else { return }
+        let jobs = ((try? context.fetch(FetchDescriptor<Job>())) ?? []).filter { !$0.notes.isEmpty }
+        var allReached = true
+        for job in jobs where !job.isProcessing {
+            if !(await refreshNotes(of: job)) { allReached = false }
+        }
+        if allReached { UserDefaults.standard.set(true, forKey: doneKey) }
     }
 
     /// The answer replaces the job's client or address: it was asked for that one thing.

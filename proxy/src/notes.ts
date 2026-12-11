@@ -28,6 +28,7 @@ You get the job as it stands now and every note written so far, oldest first.
 
 Return the notes that still apply to the job as it stands now:
 - Drop a note only when the job now clearly settles it (e.g. "no prices were mentioned" when every item has a price; "client left blank" when a client is set; "property left blank" when a property is set).
+- A note that one recording said nothing about the work, prices, client or address ("This recording only gives an address; no work or prices were mentioned") is settled once the job has them from other recordings.
 - Keep every note saying a word was misheard and how it was read (e.g. 'Heard "wheelchair", read as Wilshire'), so the reviewer can check it against the recording.
 - Keep every note about work that may have been said but is not on the invoice, a doubtful price or number, or words that could not be made sense of.
 - Merge notes that say the same thing into one. Keep the quoted words exactly as written.
