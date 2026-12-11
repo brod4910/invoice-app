@@ -103,6 +103,7 @@ struct MonthlyInvoiceView: View {
     let month: Date
     @Environment(GmailClient.self) private var gmail
     @Environment(\.modelContext) private var context
+    @Environment(JobProcessor.self) private var processor
     @State private var working = false
     @State private var message: String?
     @State private var succeeded = false
@@ -189,6 +190,8 @@ struct MonthlyInvoiceView: View {
         working = true
         defer { working = false }
         do {
+            // Drop notes the jobs have settled since, before the job record is made.
+            for job in MonthlyInvoiceBuilder.jobs(for: property, month: month) { await processor.refreshNotes(of: job) }
             message = try await MonthlyInvoiceBuilder.saveToGmail(property: property, month: month, gmail: gmail, context: context)
             succeeded = true
         } catch {

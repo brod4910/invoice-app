@@ -384,6 +384,8 @@ extension JobDetailView {
         updatingDraft = true
         defer { updatingDraft = false }
         do {
+            // Drop notes the job has settled since (e.g. a price typed in), before the job record is made.
+            await processor.refreshNotes(of: job)
             draftMessage = try await InvoiceBuilder.saveToGmail(job: job, gmail: gmail, context: context)
         } catch {
             draftMessage = error.localizedDescription

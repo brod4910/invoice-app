@@ -1,3 +1,4 @@
+import { buildNotesMessage, type NotesRequest, type NotesTidier } from "../src/notes";
 import { describe, expect, it } from "vitest";
 import { handleRequest, HttpError, type Env, type Extractor } from "../src/index";
 import { buildUserMessage } from "../src/prompt";
@@ -144,5 +145,37 @@ describe("match-email", () => {
     expect(text).toContain("1. Veronica Smith <veronica@cmc.rent>, emailed 12 times");
     expect(text).toContain("   - Re: Unit 4 - Veronica, Crown Management Co.");
     expect(text).toContain("2. Earle <earle@cmc.rent>, emailed 3 times");
+  });
+});
+
+describe("notes", () => {
+  const fakeMatch: Matcher = async () => ({ matches: [] });
+
+  it("passes the job and notes to the tidier and returns its answer", async () => {
+    let seen: NotesRequest | undefined;
+    const fake: NotesTidier = async (r) => {
+      seen = r;
+      return { notes: ['Heard "wheelchair", read as Wilshire.'] };
+    };
+    const body = { client: "General Real Estate Management", items: ["1. Clean kitchen: $200.00"], notes: ["No prices were mentioned.", 'Heard "wheelchair", read as Wilshire.'] };
+    const res = await handleRequest(req(body, "secret-token", "/notes"), env, fakeExtract, fakeMatch, fake);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ notes: ['Heard "wheelchair", read as Wilshire.'] });
+    expect(seen?.address).toBe("");
+    expect(seen?.notes).toHaveLength(2);
+  });
+
+  it("rejects missing notes and a wrong token", async () => {
+    const fake: NotesTidier = async () => ({ notes: [] });
+    expect((await handleRequest(req({ client: "x" }, "secret-token", "/notes"), env, fakeExtract, fakeMatch, fake)).status).toBe(400);
+    expect((await handleRequest(req({ notes: ["x"] }, "nope", "/notes"), env, fakeExtract, fakeMatch, fake)).status).toBe(401);
+  });
+
+  it("shows the job as it stands and numbers the notes", () => {
+    const text = buildNotesMessage({ client: "", address: "320 Wilshire Blvd", property: "", items: [], notes: ["a", "b"] });
+    expect(text).toContain("Client: (not set)");
+    expect(text).toContain("Address: 320 Wilshire Blvd");
+    expect(text).toContain("Items:\n(none)");
+    expect(text).toContain("<notes>\n1. a\n2. b\n</notes>");
   });
 });

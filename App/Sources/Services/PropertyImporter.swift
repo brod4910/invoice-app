@@ -14,6 +14,11 @@ enum PropertyImporter {
         URL.applicationSupportDirectory.appendingPathComponent("monthly-clients-loaded.json")
     }
 
+    /// The bundled list as last loaded into the app, if there is one.
+    static func loadedSeed() -> PropertySeed? {
+        (try? Data(contentsOf: lastBundledURL)).flatMap { try? PropertySeed.decode($0) }
+    }
+
     /// Loads Config/monthly-clients.json from the app bundle on first launch, and again whenever
     /// a new build carries a different file. Does nothing if the build has no list.
     static func loadBundledIfChanged(context: ModelContext) {

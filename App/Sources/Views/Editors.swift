@@ -172,7 +172,8 @@ struct ClientEditor: View {
            property.client?.id != job.client?.id || (addressChanged && !AddressMatching.same(property.address, address)) {
             job.property = nil
         }
-        if job.property == nil { processor.resolveProperty(for: job) }
+        // An address typed in here is taken as written, so a new one becomes a new place.
+        if job.property == nil { processor.resolveProperty(for: job, addingNew: addressChanged) }
         try? context.save()
         dismiss()
     }

@@ -154,6 +154,9 @@ final class Recording {
     var replacesRecordingID: UUID?
     /// Set when this clip says one item again (tapped on the job screen): only that item changes.
     var fixesItemID: UUID?
+    /// Reviewer notes from reading this recording, as last written. The job's notes are made
+    /// from these, so a recording that is replaced or deleted takes its notes with it.
+    var notes: String = ""
 
     init(fileName: String, duration: TimeInterval) {
         self.fileName = fileName

@@ -77,18 +77,96 @@ final class JobProcessor {
             let emails = Set(group.map { $0.email.lowercased() }.filter { !$0.isEmpty })
             guard emails.count <= 1 else { continue }
             let keep = group.max { $0.jobs.count < $1.jobs.count }!
-            for other in group where other.id != keep.id {
-                for job in other.jobs { job.client = keep }
-                for property in other.properties { property.client = keep }
-                // Save the moves first so deleting the duplicate can't take its properties with it.
+            for other in group where other.id != keep.id { merge(other, into: keep) }
+        }
+        try? context.save()
+    }
+
+    /// Moves every job and property of `other` to `keep`, then removes `other`.
+    private func merge(_ other: Client, into keep: Client) {
+        for job in other.jobs { job.client = keep }
+        for property in other.properties { property.client = keep }
+        // Save the moves first so deleting the duplicate can't take its properties with it.
+        try? context.save()
+        if keep.email.isEmpty { keep.email = other.email }
+        if keep.phone.isEmpty { keep.phone = other.phone }
+        if keep.address.isEmpty { keep.address = other.address }
+        if keep.otherEmails.isEmpty { keep.otherEmails = other.otherEmails }
+        context.delete(other)
+    }
+
+    /// One-time cleanup of the places that recordings used to create on their own. Every address
+    /// that didn't match a known place became a new property, so misheard ones ("320 Wheelchair
+    /// Blvd") and "Suite 200" versions piled up as copies of the same building, and Claude then
+    /// couldn't tell which one a recording meant. Nothing Dad said is touched: jobs, recordings,
+    /// items and invoices all stay; only the links to the copies go.
+    ///
+    /// 1. A client made from a recording whose name is part of exactly one client on Dad's list
+    ///    ("General Real Estate" and "General Real Estate Management") is folded into that one,
+    ///    the same way a new recording with that name would be matched.
+    /// 2. Properties that aren't on the list and have nothing set by hand (no name, units or
+    ///    monthly charges, never on a monthly invoice) are removed, and their jobs are linked
+    ///    again to the client's listed place at that address, if there is one. Where no place
+    ///    fits, the job keeps its address and the job screen asks which place it was.
+    func cleanUpPropertiesFromRecordings() {
+        let doneKey = "cleanup.propertiesFromRecordings.v1"
+        guard !UserDefaults.standard.bool(forKey: doneKey) else { return }
+        let seed = PropertyImporter.loadedSeed()
+        let listedNames = Set((seed?.clients ?? []).map { ClientMatching.normalize($0.name) })
+        let listedAddresses = (seed?.clients ?? []).flatMap { $0.properties.map(\.address) }
+
+        // 1. Clients made from recordings that are a shorter or longer form of a listed client.
+        var clients = ((try? context.fetch(FetchDescriptor<Client>())) ?? []).filter { !$0.name.isEmpty }
+        let listed = clients.filter { listedNames.contains(ClientMatching.normalize($0.name)) }
+        for client in clients where !listedNames.contains(ClientMatching.normalize(client.name)) {
+            let fits = ClientMatching.candidates(for: client.name, in: listed.map(\.name)).map { listed[$0] }
+            guard fits.count == 1, let target = fits.first, target.id != client.id else { continue }
+            let a = client.email.lowercased(), b = target.email.lowercased()
+            guard a.isEmpty || b.isEmpty || a == b else { continue }
+            merge(client, into: target)
+        }
+        try? context.save()
+        clients = (try? context.fetch(FetchDescriptor<Client>())) ?? []
+
+        // 2. Properties made from recordings.
+        var unlinked: [Job] = []
+        for client in clients {
+            let places = client.properties.filter { !$0.isGone }
+            func setByHand(_ p: ClientProperty) -> Bool {
+                p.billsMonthly || !p.name.trimmingCharacters(in: .whitespaces).isEmpty || !p.unitNames.isEmpty
+                    || !p.monthlyInvoices.isEmpty || p.jobs.contains { $0.monthlyInvoice != nil }
+            }
+            func exactlyListed(_ p: ClientProperty) -> Bool {
+                listedAddresses.contains { AddressMatching.normalize($0) == AddressMatching.normalize(p.address) }
+            }
+            var kept = places.filter { setByHand($0) || exactlyListed($0) }
+            // A listed address changed a little in the app still counts, once per listed address.
+            for place in places where !kept.contains(where: { $0.id == place.id }) {
+                guard let listedAddress = listedAddresses.first(where: { AddressMatching.same($0, place.address) }),
+                      !kept.contains(where: { AddressMatching.same($0.address, listedAddress) }) else { continue }
+                kept.append(place)
+            }
+            for place in places where !kept.contains(where: { $0.id == place.id }) {
+                for job in place.jobs {
+                    job.property = nil
+                    unlinked.append(job)
+                }
                 try? context.save()
-                if keep.email.isEmpty { keep.email = other.email }
-                if keep.phone.isEmpty { keep.phone = other.phone }
-                if keep.address.isEmpty { keep.address = other.address }
-                context.delete(other)
+                context.delete(place)
             }
         }
         try? context.save()
+        for job in unlinked where !job.isGone { resolveProperty(for: job) }
+
+        // Notes are now kept per recording; jobs from before keep theirs on their first recording.
+        for job in (try? context.fetch(FetchDescriptor<Job>())) ?? [] {
+            let recordings = job.sortedRecordings
+            guard !job.notes.isEmpty, let first = recordings.first,
+                  recordings.allSatisfy({ $0.notes.isEmpty }) else { continue }
+            first.notes = job.notes
+        }
+        try? context.save()
+        UserDefaults.standard.set(true, forKey: doneKey)
     }
 
     func removeEmptyJobs() {
@@ -151,6 +229,7 @@ final class JobProcessor {
                 recording.state = .done
                 recording.lastError = ""
                 try? context.save()
+                await refreshNotes(of: job)
                 return
             }
             // Saying one item again: change only that item (if it hasn't been deleted meanwhile).
@@ -160,6 +239,7 @@ final class JobProcessor {
                 recording.state = .done
                 recording.lastError = ""
                 try? context.save()
+                await refreshNotes(of: job)
                 return
             }
             // Items this recording (or the one it corrects) made before; replaced only once the
@@ -183,13 +263,38 @@ final class JobProcessor {
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
             apply(result, to: job, from: recording, overwrite: overwrite, catalog: catalog)
+            recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             finishReplacing(replaced, with: recording)
             recording.state = .done
             recording.lastError = ""
+            try? context.save()
+            await refreshNotes(of: job)
+            return
         } catch {
             recording.state = .failed
             recording.lastError = error.localizedDescription
         }
+        try? context.save()
+    }
+
+    /// Rebuilds the job's notes from the notes of the recordings it has now, keeping only those
+    /// that still apply. Each recording is read on its own, so an early "No prices were mentioned"
+    /// is out of date once a later recording gives the prices. Claude decides which notes the
+    /// job has since settled; without a connection every note is kept. Transcripts are never
+    /// changed. Jobs with no recordings (typed in, or restored from Gmail) keep their notes.
+    func refreshNotes(of job: Job) async {
+        func collected() -> [String] {
+            job.sortedRecordings.filter { !$0.isDeleted }
+                .map { $0.notes.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        guard !job.isGone, job.recordings.contains(where: { !$0.isDeleted }) else { return }
+        let notes = collected()
+        var stillApply: [String]? = []
+        if !notes.isEmpty { stillApply = await NotesTidier.tidy(notes, for: job) }
+        // Another recording changed the notes meanwhile: its own refresh will finish the job.
+        guard !job.isGone, collected() == notes else { return }
+        job.notes = (stillApply ?? notes).joined(separator: "\n")
         try? context.save()
     }
 
@@ -210,9 +315,7 @@ final class JobProcessor {
             knownClients: knownClientNames(),
             knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
         ))
-        if let notes = matched?.notes, !notes.isEmpty {
-            job.notes = job.notes.isEmpty ? notes : job.notes + "\n" + notes
-        }
+        recording.notes = matched?.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch kind {
         case .client:
             let name = matched?.clientName?.trimmingCharacters(in: .whitespaces)
@@ -234,11 +337,13 @@ final class JobProcessor {
         defer { job.status = .draft }
         if let cents = ItemFix.priceOnly(recording.transcript) {
             item.unitPriceCents = cents
+            recording.notes = ""
             return
         }
         let existing = [ExistingItem(description: item.itemDescription, unitPriceCents: item.unitPriceCents, quantity: item.quantity)]
         let request = ExtractionRequest(transcript: recording.transcript, existingItems: ExistingItem.numberedList(existing))
         let result = try await ExtractionClient.extract(request, existing: existing)
+        recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         // Said as a correction to item 1 ("make it the living room").
         if let change = result.changes.first(where: { $0.itemNumber == 1 && !$0.remove }) {
             if let text = change.newDescription { item.itemDescription = text }
@@ -333,9 +438,6 @@ final class JobProcessor {
             lookUpEmail(for: client, address: job.address)
         }
         if let title = result.jobTitle, job.title.isEmpty || overwrite { job.title = title }
-        if let notes = result.notes, !notes.isEmpty {
-            job.notes = job.notes.isEmpty ? notes : job.notes + "\n" + notes
-        }
 
         var next = (job.items.map(\.sortIndex).max() ?? -1) + 1
         for item in result.items {
@@ -397,16 +499,21 @@ final class JobProcessor {
         if job.address.isEmpty { job.address = property.address }
     }
 
-    /// Finds which of the client's places the job was at, from its address. A new address
-    /// becomes a new (not monthly) property of the client, so it's known next time. With no
-    /// address, a client with just one place gets that one; otherwise the job screen asks.
-    func resolveProperty(for job: Job) {
+    /// Finds which of the client's places the job was at, from its address. With no address, a
+    /// client with just one place gets that one; otherwise the job screen asks.
+    ///
+    /// A new address becomes a new property only when it was typed in (`addingNew`). Addresses
+    /// from recordings never do: speech-to-text mishears street names, and every misheard or
+    /// slightly different address used to become another copy of the same building, which then
+    /// stopped Claude from telling the places apart. Claude matches spoken addresses against the
+    /// known places instead (see `apply`).
+    func resolveProperty(for job: Job, addingNew: Bool = false) {
         guard job.property == nil, let client = job.client else { return }
         let places = client.properties.filter { !$0.isGone }
         if !job.address.trimmingCharacters(in: .whitespaces).isEmpty {
             if let match = places.first(where: { AddressMatching.same($0.address, job.address) }) {
                 place(job, at: match)
-            } else {
+            } else if addingNew {
                 let property = ClientProperty(address: job.address)
                 context.insert(property)
                 property.client = client
