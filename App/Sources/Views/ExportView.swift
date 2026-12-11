@@ -145,7 +145,7 @@ struct ExportView: View {
             email: job.client?.email ?? "",
             address: job.displayAddress,
             job: job.title,
-            status: job.status.label,
+            status: job.latestInvoice?.isSent == true ? "Sent" : job.status.label,
             lines: job.sortedItems.map {
                 ExportLine(description: $0.itemDescription, details: $0.details, quantity: $0.quantity, unitPriceCents: $0.unitPriceCents)
             },

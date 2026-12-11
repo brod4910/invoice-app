@@ -224,6 +224,10 @@ final class Invoice {
     /// What the drafted invoice contained, to tell when the job has changed since.
     var fingerprint: String = ""
     var updatedAt: Date = Date()
+    /// The Gmail conversation the invoice draft is in, to find it in Sent mail once it's sent.
+    var gmailThreadID: String = ""
+    /// When Dad sent the invoice from Gmail. Found by checking Gmail; nil while not sent.
+    var sentAt: Date?
 
     init(number: Int, sentTo: String, gmailDraftID: String, totalCents: Int) {
         self.number = number
@@ -232,6 +236,10 @@ final class Invoice {
         self.totalCents = totalCents
         self.createdAt = Date()
     }
+
+    var isSent: Bool { sentAt != nil }
+    /// In Gmail drafts, waiting for Dad to press Send.
+    var isWaitingToSend: Bool { !gmailDraftID.isEmpty && sentAt == nil }
 }
 
 /// A building or house Dad works at for a client, e.g. "Oak Apartments, 123 Oak St" with units
@@ -320,8 +328,12 @@ final class MonthlyInvoice {
     var fingerprint: String = ""
     /// Dad chose not to bill this month (e.g. the contract was paused).
     var skipped: Bool = false
-    /// The Gmail draft is gone (sent), so this invoice is final and is never redrafted.
+    /// The invoice was sent from Gmail, so it is final and is never redrafted.
     var sent: Bool = false
+    /// When it was sent, once Gmail shows it in Sent mail (nil for ones marked sent before this was kept).
+    var sentAt: Date?
+    /// The Gmail conversation the draft is in, to find it in Sent mail once it's sent.
+    var gmailThreadID: String = ""
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
     @Relationship(deleteRule: .nullify, inverse: \Job.monthlyInvoice) var jobs: [Job] = []
@@ -333,6 +345,21 @@ final class MonthlyInvoice {
     }
 
     var monthName: String { MonthlyBilling.monthName(month) }
+
+    /// In Gmail drafts, waiting for Dad to press Send.
+    var isWaitingToSend: Bool { !gmailDraftID.isEmpty && !sent && !skipped }
+
+    /// Not in Gmail: its draft was deleted without being sent. It keeps its number and gets
+    /// drafted again like a new month.
+    var isOpen: Bool { gmailDraftID.isEmpty && !sent && !skipped }
+}
+
+/// "Sent Dec 10", for status lines.
+enum SentLabel {
+    static func text(_ date: Date?) -> String {
+        guard let date else { return "Sent" }
+        return "Sent \(date.formatted(.dateTime.month(.abbreviated).day()))"
+    }
 }
 
 /// A photo or video Dad added to a job. The file lives in Documents/Media.

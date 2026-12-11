@@ -20,7 +20,8 @@ enum MonthlyInvoiceBuilder {
         var out: [Due] = []
         for property in properties where property.billsMonthly && !property.isGone {
             for month in MonthlyBilling.readyMonths(from: property.billingStart, now: now) {
-                guard let invoice = property.invoice(for: month) else {
+                // No invoice yet, or its draft was deleted without being sent.
+                guard let invoice = property.invoice(for: month), !invoice.isOpen else {
                     out.append(Due(property: property, month: month, needsUpdate: false))
                     continue
                 }
@@ -48,7 +49,7 @@ enum MonthlyInvoiceBuilder {
             return invoice.jobs.filter { !$0.isGone }.sorted { $0.jobDate < $1.jobDate }
         }
         let open = MonthlyBilling.readyMonths(from: property.billingStart, now: Date())
-            .filter { property.invoice(for: $0) == nil }
+            .filter { property.invoice(for: $0)?.isOpen ?? true }
         let isEarliestOpen = open.first.map { MonthlyBilling.monthStart($0) == start } ?? true
         return property.jobs
             .filter { !$0.isGone && $0.goesOnMonthlyInvoice && $0.monthlyInvoice == nil }
@@ -196,17 +197,16 @@ enum MonthlyInvoiceBuilder {
     static func saveToGmail(property: ClientProperty, month: Date, gmail: GmailClient, context: ModelContext) async throws -> String {
         if !gmail.isSignedIn { try await gmail.signIn() }
         let existing = property.invoice(for: month)
+        // A sent invoice must never come back as a second draft with the monthly charges on it again.
+        if let existing, existing.isWaitingToSend {
+            let state = try await gmail.sendState(draftID: existing.gmailDraftID, threadID: existing.gmailThreadID,
+                                                  invoiceNumber: existing.number)
+            // Deleted without sending: it's made again below, with the same number.
+            SentTracker.apply(state, to: existing)
+            try? context.save()
+        }
         if let existing, existing.sent {
             return "Invoice #\(String(format: "%04d", existing.number)) was already sent, so it wasn't changed. New extra work goes on next month's invoice."
-        }
-        // A sent invoice must never come back as a second draft with the monthly charges on it again.
-        if let existing, !existing.gmailDraftID.isEmpty {
-            let stillDraft = try await gmail.draftExists(existing.gmailDraftID)
-            if !stillDraft {
-                existing.sent = true
-                try? context.save()
-                return "Invoice #\(String(format: "%04d", existing.number)) was already sent or deleted in Gmail, so it wasn't made again. New extra work goes on next month's invoice."
-            }
         }
 
         let included = jobs(for: property, month: month)
@@ -239,6 +239,7 @@ enum MonthlyInvoiceBuilder {
         }
         invoice.skipped = false
         invoice.gmailDraftID = result.id
+        invoice.gmailThreadID = result.threadID
         invoice.sentTo = to ?? ""
         invoice.totalCents = doc.totalCents
         for job in included {

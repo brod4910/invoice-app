@@ -48,9 +48,15 @@ enum InvoiceBuilder {
         return parts.joined(separator: "\n")
     }
 
-    /// True when the job has a Gmail draft that no longer matches the job.
+    /// True when the job has a Gmail draft, not sent yet, that no longer matches the job.
     static func draftIsOutOfDate(_ job: Job) -> Bool {
-        guard let invoice = job.latestInvoice, !invoice.gmailDraftID.isEmpty else { return false }
+        guard let invoice = job.latestInvoice, invoice.isWaitingToSend else { return false }
+        return invoice.fingerprint != fingerprint(for: job)
+    }
+
+    /// True when the job was changed after its invoice was sent.
+    static func changedSinceSent(_ job: Job) -> Bool {
+        guard let invoice = job.latestInvoice, invoice.isSent else { return false }
         return invoice.fingerprint != fingerprint(for: job)
     }
 
@@ -59,6 +65,13 @@ enum InvoiceBuilder {
     static func saveToGmail(job: Job, gmail: GmailClient, context: ModelContext) async throws -> String {
         if !gmail.isSignedIn { try await gmail.signIn() }
         let existing = job.latestInvoice
+        // Before writing over the draft, see if it was sent or deleted in Gmail meanwhile.
+        if let existing, existing.isWaitingToSend,
+           let state = try? await gmail.sendState(draftID: existing.gmailDraftID, threadID: existing.gmailThreadID,
+                                                  invoiceNumber: existing.number) {
+            SentTracker.apply(state, to: existing)
+        }
+        let wasSent = existing?.sentAt
         let number = existing?.number ?? BusinessSettings.nextInvoiceNumber
         let doc = document(for: job, number: number)
         // Everyone who gets this client's invoices, in one To line.
@@ -88,6 +101,9 @@ enum InvoiceBuilder {
             BusinessSettings.nextInvoiceNumber = number + 1
         }
         invoice.gmailDraftID = result.id
+        invoice.gmailThreadID = result.threadID
+        // A corrected copy waits in drafts until it's sent too.
+        invoice.sentAt = nil
         invoice.sentTo = to ?? ""
         invoice.totalCents = doc.totalCents
         invoice.fingerprint = fingerprint(for: job)
@@ -110,10 +126,13 @@ enum InvoiceBuilder {
             try? context.save()
         }
 
+        if let wasSent {
+            return "Invoice #\(String(format: "%04d", number)) was sent on \(wasSent.formatted(.dateTime.month(.abbreviated).day())). A corrected copy is now in your Gmail drafts. Check it in Gmail and press Send."
+        }
         switch result {
         case .updated:
             return "Your Gmail draft has been updated with the latest items. Open Gmail, check it, and press Send. The job record draft was updated too."
-        case .created(_, let replacedMissing):
+        case .created(_, _, let replacedMissing):
             return replacedMissing
                 ? "The earlier draft was already sent or deleted in Gmail, so a new draft was made. Check Gmail before sending it."
                 : "The invoice is in your Gmail drafts, with a second draft holding everything you said. Open Gmail, check the invoice, and press Send."

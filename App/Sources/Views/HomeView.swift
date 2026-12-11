@@ -6,6 +6,9 @@ import SwiftUI
 struct HomeView: View {
     @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
     @Query private var properties: [ClientProperty]
+    @Query private var invoices: [Invoice]
+    @Query private var monthlyInvoices: [MonthlyInvoice]
+    @Environment(GmailClient.self) private var gmail
     @State private var showRecorder = false
     @State private var navigator = Navigator()
     @State private var permissionMessage: String?
@@ -26,6 +29,12 @@ struct HomeView: View {
                     let due = MonthlyInvoiceBuilder.due(properties)
                     if !due.isEmpty {
                         MonthlyDueCard(due: due)
+                    }
+
+                    // Invoices sitting in Gmail drafts that haven't been sent yet.
+                    let waiting = WaitingInvoice.list(invoices: invoices, monthly: monthlyInvoices)
+                    if !waiting.isEmpty {
+                        WaitingToSendCard(waiting: waiting)
                     }
 
                     // Work requests found in Dad's email, to start a job from with one tap.
@@ -100,6 +109,7 @@ struct HomeView: View {
         let made = SharedImports.importPending(processor: processor, context: context)
         if made.count == 1, let job = made.first, !showRecorder { navigator.path = [.job(job)] }
         await EmailJobs.shared.scan(context: context, processor: processor, force: force)
+        await SentTracker.refresh(context: context, gmail: gmail, force: force)
     }
 
     private func startRecording() async {
@@ -217,6 +227,24 @@ struct StatusBadge: View {
             return ("Working on it…", "hourglass", .secondary)
         } else if job.recordings.contains(where: { $0.state == .failed }) {
             return ("Couldn't finish. Open to fix", "exclamationmark.triangle.fill", .orange)
+        }
+        // Whether the invoice was actually sent, as Gmail shows it.
+        if let invoice = job.latestInvoice {
+            if invoice.isSent {
+                return InvoiceBuilder.changedSinceSent(job)
+                    ? ("\(SentLabel.text(invoice.sentAt)). Changed since", "exclamationmark.circle.fill", Color.orange)
+                    : (SentLabel.text(invoice.sentAt), "checkmark.circle.fill", Color.green)
+            }
+            if invoice.isWaitingToSend {
+                return InvoiceBuilder.draftIsOutOfDate(job)
+                    ? ("Invoice needs updating", "envelope.badge", Color.orange)
+                    : ("In Gmail drafts. Not sent yet", "envelope.fill", Color.blue)
+            }
+            if job.status != .draft { return ("Not sent", "envelope.open", Color.orange) }
+        }
+        if let monthly = job.monthlyInvoice {
+            if monthly.sent { return (SentLabel.text(monthly.sentAt), "checkmark.circle.fill", Color.green) }
+            if monthly.isWaitingToSend { return ("In Gmail drafts. Not sent yet", "envelope.fill", Color.blue) }
         }
         switch job.status {
         case .draft: return (job.status.label, "pencil", .orange)

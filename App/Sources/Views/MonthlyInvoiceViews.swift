@@ -66,13 +66,15 @@ struct MonthlyInvoicesView: View {
                         if let property = invoice.property {
                             NavigationLink(value: Route.monthlyInvoice(property, invoice.month)) {
                                 MonthlyRow(property: property, month: invoice.month,
-                                           status: "Invoice #\(String(format: "%04d", invoice.number)) in Gmail",
-                                           statusColor: .green)
+                                           status: invoice.sent
+                                               ? "Invoice #\(String(format: "%04d", invoice.number)). \(SentLabel.text(invoice.sentAt))"
+                                               : "Invoice #\(String(format: "%04d", invoice.number)) in Gmail drafts. Not sent yet",
+                                           statusColor: invoice.sent ? .green : .blue)
                             }
                         }
                     }
                 } header: {
-                    Text("Already in Gmail").font(.title3.bold())
+                    Text("In Gmail").font(.title3.bold())
                 }
             }
         }
@@ -147,11 +149,17 @@ struct MonthlyInvoiceView: View {
                         .foregroundStyle(succeeded ? .green : .red)
                         .multilineTextAlignment(.center)
                 }
-                if invoice?.sent == true {
-                    Text("This invoice was sent. New extra work goes on next month's invoice.")
+                if let invoice, invoice.sent {
+                    Text("\(invoice.sentAt.map { "This invoice was sent on \($0.formatted(date: .long, time: .omitted))." } ?? "This invoice was sent.") New extra work goes on next month's invoice.")
                         .font(.title3)
                         .multilineTextAlignment(.center)
                 } else {
+                    if let invoice, invoice.isWaitingToSend {
+                        Text("It's in your Gmail drafts. It has not been sent yet.")
+                            .font(.title3)
+                            .multilineTextAlignment(.center)
+                        OpenGmailButton()
+                    }
                     Button { Task { await draft() } } label: {
                         if working {
                             ProgressView().frame(maxWidth: .infinity, minHeight: 72)
@@ -184,6 +192,8 @@ struct MonthlyInvoiceView: View {
             }
             Button("No, keep it", role: .cancel) {}
         }
+        // Was it sent from Gmail since it was last checked?
+        .task { await SentTracker.refresh(context: context, gmail: gmail) }
     }
 
     private func draft() async {

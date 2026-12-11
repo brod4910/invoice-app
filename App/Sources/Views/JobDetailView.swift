@@ -84,6 +84,8 @@ struct JobDetailView: View {
             }
         }
         .onAppear { processor.jobScreenOpened(job) }
+        // Was the invoice sent from Gmail since it was last checked?
+        .task { await SentTracker.refresh(context: context, gmail: gmail) }
         .onDisappear { processor.jobScreenClosed(job) }
         // Only silence was recorded and the recording was dropped: nothing to show, so go back.
         .onChange(of: job.isEmpty) { _, empty in
@@ -254,7 +256,7 @@ extension JobDetailView {
                         .foregroundStyle(.secondary)
                 } else {
                     // The main action: straight into Gmail drafts, no extra page to go through.
-                    ActionButton(title: job.latestInvoice == nil ? "Put invoice in Gmail" : "Update invoice in Gmail",
+                    ActionButton(title: invoiceButtonTitle,
                                  systemImage: "paperplane.fill", kind: .primary, busy: updatingDraft) {
                         Task { await startDraft() }
                     }
@@ -273,17 +275,57 @@ extension JobDetailView {
 
     }
 
-    /// Whether the invoice is in Gmail, needs updating, or is being put there.
+    fileprivate var invoiceButtonTitle: String {
+        guard let invoice = job.latestInvoice else { return "Put invoice in Gmail" }
+        if invoice.isSent { return "Make a corrected invoice" }
+        return invoice.isWaitingToSend ? "Update invoice in Gmail" : "Put invoice in Gmail"
+    }
+
+    /// Whether the invoice was sent, is waiting in Gmail drafts, needs updating, or is being put there.
     @ViewBuilder
     fileprivate var draftStatusSections: some View {
-        if let invoice = job.latestInvoice, !invoice.gmailDraftID.isEmpty, !InvoiceBuilder.draftIsOutOfDate(job) {
+        if let invoice = job.latestInvoice, invoice.isSent, draftMessage == nil, !updatingDraft {
             Section {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Invoice #\(String(format: "%04d", invoice.number)) is in Gmail drafts").font(.headline)
-                        Text("Up to date as of \(invoice.updatedAt.formatted(date: .abbreviated, time: .shortened)). Open Gmail to check it and press Send.")
-                            .font(.subheadline)
+                        Text("Invoice #\(String(format: "%04d", invoice.number)) was sent").font(.title3.bold())
+                        Text("Sent \(invoice.sentAt?.formatted(date: .long, time: .omitted) ?? "")\(invoice.sentTo.isEmpty ? "" : " to \(invoice.sentTo)").")
+                            .font(.body)
+                        if InvoiceBuilder.changedSinceSent(job) {
+                            Text("You changed this job after it was sent. The client has the old invoice. To send a corrected one, tap Make a corrected invoice.")
+                                .font(.body)
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        } else if let invoice = job.latestInvoice, invoice.isWaitingToSend, !InvoiceBuilder.draftIsOutOfDate(job) {
+            Section {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: "envelope.badge.fill").foregroundStyle(.blue)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Invoice #\(String(format: "%04d", invoice.number)) is waiting in Gmail drafts").font(.title3.bold())
+                            Text("It has not been sent yet. Open Gmail, check it, and press Send.")
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    OpenGmailButton()
+                }
+                .padding(.vertical, 4)
+            }
+        } else if let invoice = job.latestInvoice, !invoice.isWaitingToSend, !invoice.isSent, job.status != .draft,
+                  draftMessage == nil, !updatingDraft {
+            Section {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Invoice #\(String(format: "%04d", invoice.number)) was not sent").font(.title3.bold())
+                        Text("Its Gmail draft was deleted before it was sent. Tap Put invoice in Gmail to make it again.")
+                            .font(.body)
                             .foregroundStyle(.secondary)
                     }
                 }

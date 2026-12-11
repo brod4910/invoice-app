@@ -2,7 +2,8 @@ import Foundation
 import InvoiceCore
 import Observation
 
-/// Creates Gmail drafts for the signed-in Google account. Never sends mail.
+/// Creates Gmail drafts for the signed-in Google account, and checks whether they were sent.
+/// Never sends mail.
 @MainActor
 @Observable
 final class GmailClient {
@@ -31,13 +32,20 @@ final class GmailClient {
 
     enum DraftResult {
         /// The existing draft was overwritten.
-        case updated(id: String)
+        case updated(id: String, threadID: String)
         /// A new draft was made (first time, or the old one was already sent or deleted).
-        case created(id: String, replacedMissing: Bool)
+        case created(id: String, threadID: String, replacedMissing: Bool)
 
         var id: String {
             switch self {
-            case .updated(let id), .created(let id, _): id
+            case .updated(let id, _), .created(let id, _, _): id
+            }
+        }
+
+        /// The Gmail conversation the draft is in. Sending it from Gmail keeps it there.
+        var threadID: String {
+            switch self {
+            case .updated(_, let thread), .created(_, let thread, _): thread
             }
         }
     }
@@ -64,39 +72,95 @@ final class GmailClient {
 
         if let existingID, !existingID.isEmpty {
             // PUT replaces the whole draft. 404 means it was sent or deleted in Gmail.
-            let (status, id) = try await upload(method: "PUT", path: "drafts/\(existingID)", mime: mime, token: token)
-            if (200..<300).contains(status), let id { return .updated(id: id) }
+            let (status, id, thread) = try await upload(method: "PUT", path: "drafts/\(existingID)", mime: mime, token: token)
+            if (200..<300).contains(status), let id { return .updated(id: id, threadID: thread ?? "") }
             if status != 404 { throw GmailError.failed(status) }
         }
 
-        let (status, id) = try await upload(method: "POST", path: "drafts", mime: mime, token: token)
+        let (status, id, thread) = try await upload(method: "POST", path: "drafts", mime: mime, token: token)
         guard (200..<300).contains(status), let id else { throw GmailError.failed(status) }
-        return .created(id: id, replacedMissing: !(existingID ?? "").isEmpty)
+        return .created(id: id, threadID: thread ?? "", replacedMissing: !(existingID ?? "").isEmpty)
     }
 
-    /// False once a draft has been sent or deleted in Gmail.
-    func draftExists(_ id: String) async throws -> Bool {
-        let token: String
+    /// What became of a draft the app made.
+    enum SendState: Equatable {
+        /// Still in Gmail drafts, not sent yet.
+        case waiting
+        /// Sent from Gmail, on this day.
+        case sent(Date)
+        /// Gone from drafts and nothing was sent: it was deleted.
+        case deleted
+    }
+
+    /// Looks the draft up in Gmail. When it's gone from drafts, looks for it in Sent mail: first in
+    /// its own conversation, then by its subject ("Invoice #0012"), so older drafts without a
+    /// saved conversation are found too. Read-only.
+    func sendState(draftID: String, threadID: String, invoiceNumber: Int) async throws -> SendState {
+        let token = try await accessToken()
+        let (draftStatus, _) = try await get("drafts/\(draftID)?format=minimal", token: token)
+        if (200..<300).contains(draftStatus) { return .waiting }
+        guard draftStatus == 404 else { throw GmailError.failed(draftStatus) }
+
+        let subject = "Invoice #\(String(format: "%04d", invoiceNumber))"
+        if !threadID.isEmpty {
+            let (status, json) = try await get("threads/\(threadID)?format=metadata&metadataHeaders=Subject", token: token)
+            if (200..<300).contains(status), let date = Self.sentDate(in: json?["messages"] as? [[String: Any]] ?? [], subject: subject) {
+                return .sent(date)
+            }
+            if status != 404, !(200..<300).contains(status) { throw GmailError.failed(status) }
+        }
+
+        // The subject search: "Job record for Invoice #0012" is left out by checking the start.
+        var search = URLComponents()
+        search.queryItems = [URLQueryItem(name: "q", value: "in:sent subject:\"\(subject)\""),
+                             URLQueryItem(name: "maxResults", value: "10")]
+        let (listStatus, list) = try await get("messages?\(search.percentEncodedQuery ?? "")", token: token)
+        guard (200..<300).contains(listStatus) else { throw GmailError.failed(listStatus) }
+        var found: [[String: Any]] = []
+        for ref in (list?["messages"] as? [[String: Any]] ?? []).prefix(10) {
+            guard let id = ref["id"] as? String else { continue }
+            let (status, message) = try await get("messages/\(id)?format=metadata&metadataHeaders=Subject", token: token)
+            if (200..<300).contains(status), let message { found.append(message) }
+        }
+        if let date = Self.sentDate(in: found, subject: subject) { return .sent(date) }
+        return .deleted
+    }
+
+    /// The earliest sent message whose subject starts with `subject`.
+    private static func sentDate(in messages: [[String: Any]], subject: String) -> Date? {
+        let dates: [Date] = messages.compactMap { message in
+            guard (message["labelIds"] as? [String] ?? []).contains("SENT") else { return nil }
+            let headers = (message["payload"] as? [String: Any])?["headers"] as? [[String: Any]] ?? []
+            let title = headers.first { ($0["name"] as? String)?.lowercased() == "subject" }?["value"] as? String ?? ""
+            guard title.trimmingCharacters(in: .whitespaces).hasPrefix(subject) else { return nil }
+            let millis = Double(message["internalDate"] as? String ?? "") ?? 0
+            return millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date()
+        }
+        return dates.min()
+    }
+
+    private func accessToken() async throws -> String {
         do {
-            token = try await GoogleAuth.shared.validAccessToken()
+            return try await GoogleAuth.shared.validAccessToken()
         } catch {
             signedInEmail = nil
             throw error
         }
-        var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/drafts/\(id)?format=minimal")!)
+    }
+
+    private func get(_ path: String, token: String) async throws -> (Int, [String: Any]?) {
+        var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/\(path)")!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        let (_, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401 || status == 403 {
             signOut()
             throw GmailError.needsSignIn
         }
-        if status == 404 { return false }
-        guard (200..<300).contains(status) else { throw GmailError.failed(status) }
-        return true
+        return (status, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
     }
 
-    private func upload(method: String, path: String, mime: Data, token: String) async throws -> (Int, String?) {
+    private func upload(method: String, path: String, mime: Data, token: String) async throws -> (Int, String?, String?) {
         var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/\(path)?uploadType=media")!)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -111,7 +175,8 @@ final class GmailClient {
             throw GmailError.needsSignIn
         }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        return (status, json?["id"] as? String)
+        let message = json?["message"] as? [String: Any]
+        return (status, json?["id"] as? String, message?["threadId"] as? String)
     }
 
     enum GmailError: LocalizedError {

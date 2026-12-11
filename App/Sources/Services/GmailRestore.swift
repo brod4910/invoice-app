@@ -43,13 +43,17 @@ enum GmailRestore {
             if existing.contains(number) { outcome.alreadyHere += 1; continue }
             let invoiceDraft = invoices[number]
             var sentTo: [String] = []
+            var sentAt: Date?
             if invoiceDraft == nil {
-                // No invoice draft left: it was probably sent. Find who it went to.
-                sentTo = try await sentRecipients(number: number, token: token)
+                // No invoice draft left: it was probably sent. Find who it went to, and when.
+                if let sent = try await sentInvoice(number: number, token: token) {
+                    sentTo = sent.to
+                    sentAt = sent.date
+                }
             }
             let recipients = (invoiceDraft?.to ?? sentTo).filter { !skip.contains($0.lowercased()) }
             rebuild(found.record, recordDraftID: found.draftID, invoiceDraftID: invoiceDraft?.draftID ?? "",
-                    sent: invoiceDraft == nil && !sentTo.isEmpty, recipients: recipients,
+                    sentAt: invoiceDraft == nil ? sentAt : nil, recipients: recipients,
                     updated: invoiceDraft?.updated ?? Date(), context: context)
             outcome.restored += 1
         }
@@ -62,7 +66,7 @@ enum GmailRestore {
         return outcome
     }
 
-    private static func rebuild(_ record: JobRecord, recordDraftID: String, invoiceDraftID: String, sent: Bool,
+    private static func rebuild(_ record: JobRecord, recordDraftID: String, invoiceDraftID: String, sentAt: Date?,
                                 recipients: [String], updated: Date, context: ModelContext) {
         let job = Job(jobDate: record.jobDate)
         context.insert(job)
@@ -103,7 +107,8 @@ enum GmailRestore {
         invoice.recordDraftID = recordDraftID
         invoice.updatedAt = updated
         invoice.fingerprint = InvoiceBuilder.fingerprint(for: job)
-        job.status = invoiceDraftID.isEmpty && !sent ? .draft : .invoiced
+        invoice.sentAt = sentAt
+        job.status = invoiceDraftID.isEmpty && sentAt == nil ? .draft : .invoiced
     }
 
     // MARK: Gmail
@@ -122,8 +127,8 @@ enum GmailRestore {
         return ids
     }
 
-    /// Who an already-sent invoice went to, from Sent mail.
-    private static func sentRecipients(number: Int, token: String) async throws -> [String] {
+    /// Who an already-sent invoice went to and when, from Sent mail.
+    private static func sentInvoice(number: Int, token: String) async throws -> (to: [String], date: Date)? {
         var list = URLComponents(string: "https://gmail.googleapis.com/gmail/v1/users/me/messages")!
         let subject = "Invoice #\(String(format: "%04d", number))"
         list.queryItems = [URLQueryItem(name: "q", value: "in:sent subject:\"\(subject)\""),
@@ -131,10 +136,10 @@ enum GmailRestore {
         let page: MessageList = try await get(list.url!, token: token)
         for ref in page.messages ?? [] {
             if let sent = try await message(path: "messages/\(ref.id)", token: token), sent.subject.hasPrefix(subject) {
-                return emails(in: sent.to)
+                return (emails(in: sent.to), sent.date)
             }
         }
-        return []
+        return nil
     }
 
     private struct Mail {
