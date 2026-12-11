@@ -1,0 +1,163 @@
+import InvoiceCore
+import SwiftData
+import SwiftUI
+
+extension EmailLead {
+    /// Who the email is from, as Dad would say it. Mail he forwarded to himself shows the client.
+    var fromLabel: String {
+        let own = UserDefaults.standard.string(forKey: "gmail.signedInEmail")?.lowercased()
+        if fromEmail == own, let client = clientName, !client.isEmpty { return client }
+        return senderShortName
+    }
+
+    var photoCount: Int { attachments.filter(\.isPhoto).count }
+
+    /// What the work is, in a few words; the subject if Claude gave none.
+    var headline: String {
+        if let summary, !summary.isEmpty { return summary }
+        return subject.isEmpty ? "Work request" : subject
+    }
+}
+
+/// One work request on the home screen's "New jobs from email" list.
+struct EmailLeadCard: View {
+    let lead: EmailLead
+    var busy = false
+    let onStart: () -> Void
+    let onNotAJob: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(lead.headline).font(.title3.bold())
+            } icon: {
+                Image(systemName: "envelope.fill").foregroundStyle(Color.accentColor)
+            }
+            if let address = lead.jobAddress, !address.isEmpty {
+                Label(address, systemImage: "mappin.and.ellipse")
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 6) {
+                Text("From \(lead.fromLabel)")
+                Text("·")
+                Text(lead.date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                if lead.photoCount > 0 {
+                    Text("·")
+                    Label("\(lead.photoCount)", systemImage: "photo")
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+
+            ActionButton(title: "Start this job", systemImage: "plus.circle.fill", busy: busy, action: onStart)
+                .disabled(busy)
+                .padding(.top, 4)
+            Button("Not a job", action: onNotAJob)
+                .font(.body.weight(.semibold))
+                .buttonStyle(.borderless)
+                .frame(maxWidth: .infinity)
+        }
+        .card()
+    }
+}
+
+/// The home screen's list of work requests found in email.
+struct EmailLeadsSection: View {
+    let onStarted: (Job) -> Void
+    @Environment(JobProcessor.self) private var processor
+    @Environment(\.modelContext) private var context
+    @State private var starting: String?
+    @State private var askingAbout: EmailLead?
+    private var emailJobs = EmailJobs.shared
+
+    init(onStarted: @escaping (Job) -> Void) {
+        self.onStarted = onStarted
+    }
+
+    var body: some View {
+        if !emailJobs.leads.isEmpty {
+            Text("New jobs from email").font(.title2.bold())
+                .padding(.top, 16)
+            ForEach(emailJobs.leads.prefix(5)) { lead in
+                EmailLeadCard(lead: lead, busy: starting == lead.id,
+                              onStart: { start(lead) },
+                              onNotAJob: { askingAbout = lead })
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button { emailJobs.dismiss(lead) } label: { Label("Not a job", systemImage: "xmark") }
+                            .tint(.gray)
+                    }
+            }
+            .confirmationDialog(
+                "Not a job?",
+                isPresented: Binding(get: { askingAbout != nil }, set: { if !$0 { askingAbout = nil } }),
+                titleVisibility: .visible,
+                presenting: askingAbout
+            ) { lead in
+                Button("Remove this email") { emailJobs.dismiss(lead) }
+                Button("Never show email from \(lead.fromLabel)", role: .destructive) { emailJobs.mute(lead) }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+
+    private func start(_ lead: EmailLead) {
+        guard starting == nil else { return }
+        starting = lead.id
+        Task {
+            let job = await emailJobs.startJob(from: lead, processor: processor, context: context)
+            starting = nil
+            onStarted(job)
+        }
+    }
+}
+
+/// On a job's screen: "Found an email from Ryan about 123 Oak St. Use it?"
+struct FoundEmailBanner: View {
+    let job: Job
+    @Environment(JobProcessor.self) private var processor
+    @Environment(\.modelContext) private var context
+    @State private var using = false
+    private var emailJobs = EmailJobs.shared
+
+    init(job: Job) {
+        self.job = job
+    }
+
+    var body: some View {
+        if let lead = emailJobs.lead(for: job) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label {
+                    Text(question(lead)).font(.title3.bold())
+                } icon: {
+                    Image(systemName: "envelope.badge.fill").foregroundStyle(Color.accentColor)
+                }
+                Text(lead.headline)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                if lead.photoCount > 0 {
+                    Label(lead.photoCount == 1 ? "1 photo" : "\(lead.photoCount) photos", systemImage: "photo")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                AdaptiveStack {
+                    ActionButton(title: "Yes, use it", systemImage: "checkmark", kind: .primary, busy: using) {
+                        using = true
+                        Task {
+                            await emailJobs.use(lead, on: job, processor: processor, context: context)
+                            using = false
+                        }
+                    }
+                    .disabled(using)
+                    ActionButton(title: "No", systemImage: "xmark") { emailJobs.decline(lead, for: job) }
+                        .disabled(using)
+                }
+            }
+            .card()
+        }
+    }
+
+    private func question(_ lead: EmailLead) -> String {
+        let place = lead.jobAddress.flatMap { $0.isEmpty ? nil : $0 } ?? "this job"
+        return "Found an email from \(lead.fromLabel) about \(place). Use it?"
+    }
+}

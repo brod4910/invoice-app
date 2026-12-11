@@ -11,6 +11,8 @@ struct HomeView: View {
     @State private var permissionMessage: String?
     @State private var deletingJob: Job?
     @Environment(\.modelContext) private var context
+    @Environment(JobProcessor.self) private var processor
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack(path: $navigator.path) {
@@ -25,6 +27,9 @@ struct HomeView: View {
                     if !due.isEmpty {
                         MonthlyDueCard(due: due)
                     }
+
+                    // Work requests found in Dad's email, to start a job from with one tap.
+                    EmailLeadsSection { job in navigator.path = [.job(job)] }
 
                     if let permissionMessage {
                         Text(permissionMessage)
@@ -56,6 +61,12 @@ struct HomeView: View {
                 .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20))
             }
             .listStyle(.plain)
+            // Pull down to look for new jobs in email right away.
+            .refreshable { await checkInbox(force: true) }
+            .task { await checkInbox() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await checkInbox() } }
+            }
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground))
             .sheet(item: $deletingJob) { job in
@@ -81,6 +92,14 @@ struct HomeView: View {
             }
         }
         .environment(navigator)
+    }
+
+    /// Makes jobs from anything shared with the Share button (opening it if there's just one),
+    /// then looks for new work requests in email.
+    private func checkInbox(force: Bool = false) async {
+        let made = SharedImports.importPending(processor: processor, context: context)
+        if made.count == 1, let job = made.first, !showRecorder { navigator.path = [.job(job)] }
+        await EmailJobs.shared.scan(context: context, processor: processor, force: force)
     }
 
     private func startRecording() async {

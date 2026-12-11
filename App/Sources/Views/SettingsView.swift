@@ -14,6 +14,8 @@ struct SettingsView: View {
     @State private var restoring = false
     @State private var restoreMessage: String?
     private var mailDirectory = MailDirectoryStore.shared
+    private var emailJobs = EmailJobs.shared
+    @Environment(JobProcessor.self) private var processor
 
     var body: some View {
         Form {
@@ -31,6 +33,7 @@ struct SettingsView: View {
                     Button("Sign out", role: .destructive) {
                         gmail.signOut()
                         mailDirectory.clear()
+                        emailJobs.clear()
                     }
                 } else {
                     Button("Sign in to Gmail") {
@@ -47,7 +50,7 @@ struct SettingsView: View {
                     .font(.title3.bold())
                 }
                 if let gmailError { Text(gmailError).foregroundStyle(.red) }
-                Text("The app only creates drafts. Nothing is sent until you press Send in Gmail. It reads your contacts and mail only to find a client's email address.")
+                Text("The app only creates drafts. Nothing is sent until you press Send in Gmail. It reads your contacts and mail only to find a client's email address and to find new work requests from people you deal with.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -70,6 +73,29 @@ struct SettingsView: View {
                     Text("Bring back jobs")
                 } footer: {
                     Text("Rebuilds jobs from the invoice and job record drafts in Gmail: client, address, items, prices and what was said. Jobs already here are left alone. Photos and videos don't come back.")
+                }
+            }
+
+            if gmail.isSignedIn {
+                Section {
+                    Button {
+                        Task { await emailJobs.scan(context: context, processor: processor, force: true) }
+                    } label: {
+                        if emailJobs.isScanning {
+                            HStack { ProgressView(); Text("Looking through your email…") }
+                        } else {
+                            Label("Look for jobs in email now", systemImage: "envelope.badge")
+                        }
+                    }
+                    .disabled(emailJobs.isScanning)
+                    if !emailJobs.mutedSenders.isEmpty {
+                        ForEach(emailJobs.mutedSenders, id: \.self) { Text($0).foregroundStyle(.secondary) }
+                        Button("Show email from these people again") { emailJobs.unmuteAll() }
+                    }
+                } header: {
+                    Text("Jobs from email")
+                } footer: {
+                    Text("Looks at the last two weeks of inbox mail from clients and people you've emailed, and shows real work requests on the home screen. For someone new, select the text of their email or message, tap Share, and pick Invoices.\(emailJobs.mutedSenders.isEmpty ? "" : " Email from the people listed above is never shown.")")
                 }
             }
 

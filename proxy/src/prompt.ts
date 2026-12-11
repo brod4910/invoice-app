@@ -24,6 +24,7 @@ Rules:
 - Existing items are already on this job, numbered, with their prices. Do not repeat them; return only new items.
 - If the speaker corrects an existing item ("instead of kitchen I meant living room", "make that 350", "take the gutters off"), add an entry to changes with its item_number and only the corrected fields: new_description is the whole item reworded with the correction made, new_unit_price_cents and new_quantity are the corrected values, and remove is true only if they say to take it off. Leave the others null or false. Do not also add it to items. Use an empty changes array when nothing is corrected.
 - A short follow-up recording that only gives a price, quantity or other detail for something already on the job ("the floor was 200", "floor 200 dollars") is a change to that item, not a new item.
+- When the transcript starts with "Email from" or "Shared from", it is not his speech: it is a message a client sent him about a job (or text he shared into the app), written, not spoken. Its sender, signature, address and work are the client, address and items. Write each piece of work it asks for as finished work, since the invoice is sent once the work is done. Use a price only when the message states one for that work. Skip greetings, thanks, scheduling and anything that is not the job. Do not add notes about misheard words for it.
 - Put anything else useful for the invoice reviewer (unclear words, a possible wrong number, a part you could not make sense of, quoted as said) in notes. Use null if there is nothing.
 
 Writing descriptions:

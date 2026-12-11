@@ -16,6 +16,7 @@ targets:
     platform: iOS
     sources:
       - App/Sources
+      - Shared
       - App/Assets.xcassets
       # Spoken questions for the recorder, made by scripts/generate-voice-prompts.py.
       - path: App/Resources/Prompts
@@ -23,6 +24,13 @@ targets:
         optional: true
     dependencies:
       - package: InvoiceCore
+      # The Share button: text and photos from Mail, Messages or Photos become a job.
+      - target: InvoiceShare
+    entitlements:
+      path: App/Resources/InvoiceApp.entitlements
+      properties:
+        # Shared folder where the Share button leaves what Dad shared for the app to pick up.
+        com.apple.security.application-groups: [group.$(APP_BUNDLE_ID)]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
@@ -66,10 +74,43 @@ targets:
         GoogleRedirectScheme: $(GOOGLE_REVERSED_CLIENT_ID)
         ExtractionProxyURL: $(EXTRACTION_PROXY_URL)
         ExtractionAppToken: $(EXTRACTION_APP_TOKEN)
+        AppGroup: group.$(APP_BUNDLE_ID)
         # Only standard HTTPS: skips the export-compliance question on every upload.
         ITSAppUsesNonExemptEncryption: false
         # Keeps recording if the phone locks or Dad presses the side button mid-job.
         UIBackgroundModes: [audio]
+  InvoiceShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
+        DEVELOPMENT_TEAM: $(APP_TEAM_ID)
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Invoices
+    entitlements:
+      path: ShareExtension/InvoiceShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(APP_BUNDLE_ID)]
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        AppGroup: group.$(APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20
   InvoiceCoreTests:
     type: bundle.unit-test
     platform: iOS

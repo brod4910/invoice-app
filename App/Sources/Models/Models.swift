@@ -157,6 +157,10 @@ final class Recording {
     /// Reviewer notes from reading this recording, as last written. The job's notes are made
     /// from these, so a recording that is replaced or deleted takes its notes with it.
     var notes: String = ""
+    /// Set when this isn't a recording but written text: the Gmail id of an email Dad chose to
+    /// use ("Found an email…"), or "shared" for text shared into the app with the Share button.
+    /// Its transcript is the text itself, written up the same way as a recording.
+    var sourceEmailID: String = ""
 
     init(fileName: String, duration: TimeInterval) {
         self.fileName = fileName
@@ -172,6 +176,9 @@ final class Recording {
     var fileURL: URL { AudioStorage.directory.appendingPathComponent(fileName) }
 
     var guidedKind: GuidedAnswer.Kind? { GuidedAnswer.Kind(rawValue: guidedKindRaw) }
+
+    /// Written text (an email or something shared), not something Dad said.
+    var isWritten: Bool { !sourceEmailID.isEmpty }
 }
 
 @Model

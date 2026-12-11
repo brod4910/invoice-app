@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { SYSTEM_PROMPT, buildUserMessage } from "./prompt";
 import { MatchRequestSchema, matchWithClaude, type Matcher } from "./match";
+import { EmailsRequestSchema, readEmailsWithClaude, type EmailReader } from "./emails";
 import { NotesRequestSchema, tidyNotesWithClaude, type NotesTidier } from "./notes";
 import { ExtractionRequestSchema, ExtractionSchema, type Extraction, type ExtractionRequest } from "./schema";
 
@@ -53,9 +54,10 @@ export async function handleRequest(
   extract: Extractor = extractWithClaude,
   match: Matcher = matchWithClaude,
   tidyNotes: NotesTidier = tidyNotesWithClaude,
+  readEmails: EmailReader = readEmailsWithClaude,
 ): Promise<Response> {
   const url = new URL(request.url);
-  if (!["/extract", "/match-email", "/notes"].includes(url.pathname)) return json({ error: "Not found" }, 404);
+  if (!["/extract", "/match-email", "/notes", "/read-emails"].includes(url.pathname)) return json({ error: "Not found" }, 404);
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   if (!env.APP_TOKEN || !tokensMatch(request.headers.get("Authorization"), `Bearer ${env.APP_TOKEN}`)) {
@@ -78,6 +80,11 @@ export async function handleRequest(
       const parsed = NotesRequestSchema.safeParse(body);
       if (!parsed.success) return json({ error: "Invalid request", issues: parsed.error.issues }, 400);
       return json(await tidyNotes(parsed.data, env), 200);
+    }
+    if (url.pathname === "/read-emails") {
+      const parsed = EmailsRequestSchema.safeParse(body);
+      if (!parsed.success) return json({ error: "Invalid request", issues: parsed.error.issues }, 400);
+      return json(await readEmails(parsed.data, env), 200);
     }
     const parsed = ExtractionRequestSchema.safeParse(body);
     if (!parsed.success) return json({ error: "Invalid request", issues: parsed.error.issues }, 400);

@@ -1,3 +1,4 @@
+import { buildEmailsMessage, type EmailReader, type EmailsRequest } from "../src/emails";
 import { buildNotesMessage, type NotesRequest, type NotesTidier } from "../src/notes";
 import { describe, expect, it } from "vitest";
 import { handleRequest, HttpError, type Env, type Extractor } from "../src/index";
@@ -177,5 +178,41 @@ describe("notes", () => {
     expect(text).toContain("Address: 320 Wilshire Blvd");
     expect(text).toContain("Items:\n(none)");
     expect(text).toContain("<notes>\n1. a\n2. b\n</notes>");
+  });
+});
+
+describe("read-emails", () => {
+  const fakeMatch: Matcher = async () => ({ matches: [] });
+  const fakeNotes: NotesTidier = async () => ({ notes: [] });
+  const email = { id: "m1", from: "Ryan Lee <ryan@crownmgmt.com>", subject: "Leak in 2B", body: "Hi Lorenzo, unit 2B has a leak under the sink." };
+
+  it("passes the emails to the reader and returns its answer", async () => {
+    let seen: EmailsRequest | undefined;
+    const fake: EmailReader = async (r) => {
+      seen = r;
+      return { results: [{ id: "m1", work_request: true, client_name: "Crown Management", property: "P1", job_address: "123 Oak St", summary: "Leak under the sink, unit 2B" }] };
+    };
+    const body = { known_clients: ["Crown Management"], emails: [email] };
+    const res = await handleRequest(req(body, "secret-token", "/read-emails"), env, fakeExtract, fakeMatch, fakeNotes, fake);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { results: { work_request: boolean }[] }).results[0].work_request).toBe(true);
+    expect(seen?.emails[0].attachments).toEqual([]);
+    expect(seen?.own_email).toBe("");
+  });
+
+  it("rejects no emails and a wrong token", async () => {
+    const fake: EmailReader = async () => ({ results: [] });
+    expect((await handleRequest(req({ emails: [] }, "secret-token", "/read-emails"), env, fakeExtract, fakeMatch, fakeNotes, fake)).status).toBe(400);
+    expect((await handleRequest(req({ emails: [email] }, "nope", "/read-emails"), env, fakeExtract, fakeMatch, fakeNotes, fake)).status).toBe(401);
+  });
+
+  it("lists each email with its id, sender and attachments", () => {
+    const text = buildEmailsMessage({ known_clients: [], known_properties: ["P1: 123 Oak St (Crown Management)"], own_email: "me@x.com",
+      emails: [{ ...email, date: "Dec 9", attachments: ["sink.jpg"] }] });
+    expect(text).toContain('<email id="m1">');
+    expect(text).toContain("From: Ryan Lee <ryan@crownmgmt.com>");
+    expect(text).toContain("Attachments: sink.jpg");
+    expect(text).toContain("His own email address: me@x.com");
+    expect(text).toContain("<known_properties>\nP1: 123 Oak St");
   });
 });

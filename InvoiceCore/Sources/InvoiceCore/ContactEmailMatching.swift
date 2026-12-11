@@ -102,7 +102,7 @@ extension ContactEmailMatching {
         return emails.count == 1 ? emails.first : nil
     }
 
-    static func isAutomated(_ email: String) -> Bool {
+    public static func isAutomated(_ email: String) -> Bool {
         let local = email.split(separator: "@").first.map(String.init) ?? ""
         return ["noreply", "no-reply", "donotreply", "do-not-reply", "notifications", "mailer-daemon"]
             .contains { local.contains($0) }

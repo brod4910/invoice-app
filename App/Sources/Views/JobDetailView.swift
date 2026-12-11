@@ -236,6 +236,9 @@ extension JobDetailView {
     fileprivate var actionsSection: some View {
         Section {
             VStack(spacing: 10) {
+                // An email about this place that hasn't been used yet: one tap adds it.
+                FoundEmailBanner(job: job)
+
                 ActionButton(title: "Add more to this job", systemImage: "mic.fill") { showRecorder = true }
 
                 AddMediaButtons(job: job)

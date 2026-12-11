@@ -43,6 +43,21 @@ final class JobProcessor {
         Task { await process(recording) }
     }
 
+    /// Adds written text to a job: an email Dad chose to use, or something he shared into the
+    /// app. It is kept like a recording's transcript (so it goes in the job record) and written
+    /// up into items the same way. `source` is the Gmail id, or "shared".
+    func addWritten(_ text: String, source: String, date: Date, to job: Job) {
+        let recording = Recording(fileName: "written-\(UUID().uuidString).txt", duration: 0)
+        recording.transcript = text
+        recording.sourceEmailID = source
+        recording.recordedAt = date
+        context.insert(recording)
+        recording.job = job
+        if job.status == .invoiced { job.status = .draft }
+        try? context.save()
+        Task { await process(recording) }
+    }
+
     private func discard(_ recording: Recording) {
         let job = recording.job
         try? FileManager.default.removeItem(at: recording.fileURL)
@@ -263,6 +278,8 @@ final class JobProcessor {
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
             apply(result, to: job, from: recording, overwrite: overwrite, catalog: catalog)
+            // A written address isn't misheard, so a new one is added to the client's places.
+            if recording.isWritten, job.property == nil { resolveProperty(for: job, addingNew: true) }
             recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             finishReplacing(replaced, with: recording)
             recording.state = .done
@@ -498,7 +515,7 @@ final class JobProcessor {
     }
 
     /// Every property, in a fixed order, with what Claude is shown about it.
-    private func propertyCatalog() -> [(property: ClientProperty, entry: PropertyEntry)] {
+    func propertyCatalog() -> [(property: ClientProperty, entry: PropertyEntry)] {
         let all = (try? context.fetch(FetchDescriptor<ClientProperty>())) ?? []
         return all
             .filter { !$0.isGone && (!$0.address.isEmpty || !$0.name.isEmpty) }
@@ -554,7 +571,7 @@ final class JobProcessor {
         try? context.save()
     }
 
-    private func knownClientNames() -> [String] {
+    func knownClientNames() -> [String] {
         ((try? context.fetch(FetchDescriptor<Client>())) ?? []).map(\.name)
     }
 
