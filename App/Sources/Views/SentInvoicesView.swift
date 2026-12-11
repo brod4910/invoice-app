@@ -2,7 +2,7 @@ import InvoiceCore
 import SwiftData
 import SwiftUI
 
-/// Every invoice that was sent, by the month it was sent, with each month's total.
+/// Every invoice that was sent, by the month the work was done, with each month's total.
 /// Jobs move here from the job lists once their invoice is sent.
 struct SentInvoicesView: View {
     @Query private var invoices: [Invoice]
@@ -16,6 +16,8 @@ struct SentInvoicesView: View {
         let name: String
         let detail: String
         let sentAt: Date
+        /// When the work was done: the job's day, or the month a monthly invoice covers.
+        let workDate: Date
         let totalCents: Int
         let route: Route
     }
@@ -78,24 +80,25 @@ struct SentInvoicesView: View {
         .padding(.vertical, 4)
     }
 
-    /// Newest month first; newest invoice first within a month.
+    /// Newest month of work first; latest work first within a month.
     static func months(invoices: [Invoice], monthly: [MonthlyInvoice]) -> [Month] {
         let own: [Row] = invoices.compactMap { invoice in
             guard let sentAt = invoice.sentAt, let job = invoice.job, !job.isGone else { return nil }
             return Row(id: "job-\(invoice.id)", number: invoice.number, name: job.displayTitle,
-                       detail: job.displayAddress, sentAt: sentAt, totalCents: invoice.totalCents, route: .job(job))
+                       detail: [job.jobDate.formatted(.dateTime.month(.abbreviated).day()), job.displayAddress]
+                           .filter { !$0.isEmpty }.joined(separator: " · "), sentAt: sentAt, workDate: job.jobDate, totalCents: invoice.totalCents, route: .job(job))
         }
         let months: [Row] = monthly.compactMap { invoice in
             guard invoice.sent, !invoice.skipped, let property = invoice.property, !property.isGone else { return nil }
             // Ones marked sent before the date was kept count from when they were drafted.
             return Row(id: "month-\(invoice.id)", number: invoice.number, name: property.client?.name ?? property.displayName,
                        detail: "\(property.displayName), \(invoice.monthName) monthly",
-                       sentAt: invoice.sentAt ?? invoice.updatedAt, totalCents: invoice.totalCents,
+                       sentAt: invoice.sentAt ?? invoice.updatedAt, workDate: invoice.month, totalCents: invoice.totalCents,
                        route: .monthlyInvoice(property, invoice.month))
         }
-        let grouped = Dictionary(grouping: own + months) { MonthlyBilling.monthStart($0.sentAt) }
+        let grouped = Dictionary(grouping: own + months) { MonthlyBilling.monthStart($0.workDate) }
         return grouped
-            .map { Month(start: $0.key, rows: $0.value.sorted { $0.sentAt > $1.sentAt }) }
+            .map { Month(start: $0.key, rows: $0.value.sorted { ($0.workDate, $0.sentAt) > ($1.workDate, $1.sentAt) }) }
             .sorted { $0.start > $1.start }
     }
 }
