@@ -60,6 +60,8 @@ public struct InvoiceDocument: Equatable, Sendable {
     public var jobTitle: String?
     public var lines: [InvoiceLine]
     public var notes: String?
+    /// The name Dad's mail has for `clientEmail`, e.g. "Ryan Lee", used to greet that person.
+    public var contactName: String?
 
     public init(
         number: Int,
@@ -70,7 +72,8 @@ public struct InvoiceDocument: Equatable, Sendable {
         jobAddress: String? = nil,
         jobTitle: String? = nil,
         lines: [InvoiceLine],
-        notes: String? = nil
+        notes: String? = nil,
+        contactName: String? = nil
     ) {
         self.number = number
         self.date = date
@@ -81,6 +84,7 @@ public struct InvoiceDocument: Equatable, Sendable {
         self.jobTitle = jobTitle
         self.lines = lines
         self.notes = notes
+        self.contactName = contactName
     }
 
     public var subtotalCents: Int { lines.reduce(0) { $0 + $1.totalCents } }

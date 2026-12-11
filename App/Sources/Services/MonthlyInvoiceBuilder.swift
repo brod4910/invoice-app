@@ -111,7 +111,8 @@ enum MonthlyInvoiceBuilder {
             jobAddress: address(of: property),
             jobTitle: title(for: month),
             lines: lines(property: property, jobs: jobs),
-            notes: nil
+            notes: nil,
+            contactName: MailDirectoryStore.shared.name(for: property.client?.email)
         )
     }
 

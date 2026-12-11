@@ -96,7 +96,7 @@ final class InvoiceTests: XCTestCase {
         doc.business.paymentTerms = "Due within 30 days."
         doc.jobAddress = "12 Oak St\nSpringfield"
         let note = InvoiceRenderer.coverNoteText(doc)
-        XCTAssertTrue(note.hasPrefix("Hello Mary,"))
+        XCTAssertTrue(note.hasPrefix("Hello Mary,")) // from mary@example.com
         XCTAssertTrue(note.contains("Attached is invoice 0007 for $330.00 for the work and service on the property at 12 Oak St, Springfield."))
         XCTAssertTrue(note.contains("Due within 30 days."))
         XCTAssertTrue(note.contains("Joe Smith"))
@@ -649,5 +649,22 @@ final class JobRecordParsingTests: XCTestCase {
         XCTAssertNil(JobRecord.parse(subject: "Invoice #0012 from Dependable", text: ""))
         XCTAssertEqual(JobRecord.invoiceNumber(inInvoiceSubject: "Invoice #0012 from Dependable"), 12)
         XCTAssertNil(JobRecord.invoiceNumber(inInvoiceSubject: "Job record for Invoice #0012"))
+    }
+}
+
+final class GreetingTests: XCTestCase {
+    func testPersonBehindTheEmail() {
+        XCTAssertEqual(Greeting.name(contactName: nil, email: "Ryan@generalestate.com", clientName: "General Estate"), "Ryan")
+        XCTAssertEqual(Greeting.name(contactName: nil, email: "ryan.lee@ge.com", clientName: "General Estate"), "Ryan")
+        XCTAssertEqual(Greeting.name(contactName: "Veronica Smith", email: "vs1@ge.com", clientName: "General Estate"), "Veronica")
+    }
+
+    func testFallsBackToWholeClientName() {
+        XCTAssertEqual(Greeting.name(contactName: nil, email: "info@generalestate.com", clientName: "General Estate"), "General Estate")
+        XCTAssertEqual(Greeting.name(contactName: "General Estate", email: "office@ge.com", clientName: "General Estate"), "General Estate")
+        XCTAssertEqual(Greeting.name(contactName: "Accounts Payable", email: "ap@ge.com", clientName: "General Estate"), "General Estate")
+        XCTAssertEqual(Greeting.name(contactName: nil, email: "mj1972@gmail.com", clientName: "Mary Johnson"), "Mary Johnson")
+        XCTAssertEqual(Greeting.name(contactName: nil, email: nil, clientName: "Mary Johnson"), "Mary Johnson")
+        XCTAssertEqual(Greeting.line(contactName: nil, email: nil, clientName: ""), "Hello,")
     }
 }

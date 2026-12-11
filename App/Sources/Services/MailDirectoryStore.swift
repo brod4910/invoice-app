@@ -34,6 +34,13 @@ final class MailDirectoryStore {
 
     var peopleCount: Int { directory.entries.count }
 
+    /// The name this address goes by in Dad's sent mail, e.g. "Ryan Lee", for the email greeting.
+    func name(for email: String?) -> String? {
+        guard let email = email?.trimmingCharacters(in: .whitespaces).lowercased(), !email.isEmpty,
+              let name = directory.entries[email]?.name, !name.isEmpty else { return nil }
+        return name
+    }
+
     func refreshIfNeeded() async {
         if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 24 * 3600 { return }
         await refresh()

@@ -126,8 +126,7 @@ public enum InvoiceRenderer {
     public static func coverNoteText(_ doc: InvoiceDocument, photosAttached: Int = 0, mediaLinks: [MediaLink] = []) -> String {
         let b = doc.business
         var lines: [String] = []
-        let firstName = doc.clientName.split(separator: " ").first.map(String.init) ?? ""
-        lines.append(firstName.isEmpty ? "Hello," : "Hello \(firstName),")
+        lines.append(Greeting.line(contactName: doc.contactName, email: doc.clientEmail, clientName: doc.clientName))
         lines.append("")
         // Brian's wording: "Attached is invoice 0007 for $330.00 for the work and service on the property at 12 Oak St."
         let address = (doc.jobAddress ?? "")

@@ -23,7 +23,8 @@ enum InvoiceBuilder {
                     group: $0.unitLabel.isEmpty ? nil : PropertyCatalog.heading(for: $0.unitLabel)
                 )
             },
-            notes: nil
+            notes: nil,
+            contactName: MailDirectoryStore.shared.name(for: job.client?.email)
         )
     }
 
