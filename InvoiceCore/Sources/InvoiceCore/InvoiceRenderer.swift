@@ -25,9 +25,9 @@ public enum InvoiceRenderer {
                 rows += """
                 <tr>
                   <td style="\(cell)">\(escape(line.description))\(details)</td>
-                  <td style="\(cell)\(right)">\(formatQuantity(line.quantity))</td>
-                  <td style="\(cell)\(right)">\(Money.format(cents: line.unitPriceCents))</td>
-                  <td style="\(cell)\(right)">\(Money.format(cents: line.totalCents))</td>
+                  <td style="\(cell)\(right)">\(line.hasPrice ? formatQuantity(line.quantity) : "")</td>
+                  <td style="\(cell)\(right)">\(line.hasPrice ? Money.format(cents: line.unitPriceCents) : "")</td>
+                  <td style="\(cell)\(right)">\(line.hasPrice ? Money.format(cents: line.totalCents) : "")</td>
                 </tr>
 
                 """
@@ -100,7 +100,9 @@ public enum InvoiceRenderer {
         for section in doc.sections {
             if let title = section.title { out.append(""); out.append(title.uppercased()) }
             for line in section.lines {
-                out.append("- \(line.description): \(formatQuantity(line.quantity)) x \(Money.format(cents: line.unitPriceCents)) = \(Money.format(cents: line.totalCents))")
+                out.append(line.hasPrice
+                           ? "- \(line.description): \(formatQuantity(line.quantity)) x \(Money.format(cents: line.unitPriceCents)) = \(Money.format(cents: line.totalCents))"
+                           : "- \(line.description)")
                 if let details = line.details, !details.isEmpty { out.append("    \(details)") }
             }
             if doc.isGrouped, let title = section.title {

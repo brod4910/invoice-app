@@ -20,6 +20,7 @@ struct JobDetailView: View {
     @State private var editingClient = false
     @State private var pickingClient = false
     @State private var pickingProperty = false
+    @State private var combiningItems = false
     @State private var confirmDelete = false
     @State private var updatingDraft = false
     @State private var draftMessage: String?
@@ -47,6 +48,14 @@ struct JobDetailView: View {
                             Button { deletingItem = item } label: { Label("Delete", systemImage: "trash") }
                                 .tint(.red)
                         }
+                }
+                if job.items.count > 1 {
+                    // Dad often says one price for several things; this folds them into one item.
+                    Button { combiningItems = true } label: {
+                        Label("Combine items into one", systemImage: "square.stack.3d.up")
+                            .font(.body.weight(.semibold))
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
 
@@ -84,6 +93,7 @@ struct JobDetailView: View {
         // A system pop-up, so it stays tidy with large text. Cancel undoes an accidental tap.
         .sheet(isPresented: $pickingClient) { ClientPickerView(job: job) }
         .sheet(isPresented: $pickingProperty) { PropertyPickerView(job: job) }
+        .sheet(isPresented: $combiningItems) { CombineItemsView(job: job) }
         .confirmationDialog(
             "Put it in Gmail anyway?",
             isPresented: Binding(get: { draftWarnings != nil }, set: { if !$0 { draftWarnings = nil } }),

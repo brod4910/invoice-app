@@ -668,3 +668,38 @@ final class GreetingTests: XCTestCase {
         XCTAssertEqual(Greeting.line(contactName: nil, email: nil, clientName: ""), "Hello,")
     }
 }
+
+final class ItemCombiningTests: XCTestCase {
+    func testCombinesIntoFirstAndAddsPrices() {
+        let out = ItemCombining.combine([
+            .init(description: "Paint kitchen", unitPriceCents: 45000, unitLabel: "2B"),
+            .init(description: "Clean floor", details: "mop", unitPriceCents: nil, unitLabel: "2B"),
+            .init(description: "Patch wall", quantity: 2, unitPriceCents: 1000, unitLabel: "2B"),
+        ])
+        XCTAssertEqual(out?.description, "Paint kitchen")
+        XCTAssertEqual(out?.details, "Clean floor, Patch wall, mop")
+        XCTAssertEqual(out?.unitPriceCents, 47000)
+        XCTAssertEqual(out?.quantity, 1)
+        XCTAssertEqual(out?.unitLabel, "2B")
+    }
+
+    func testNoPricesStaysUnpriced() {
+        let out = ItemCombining.combine([.init(description: "A", unitPriceCents: nil, unitLabel: "1"),
+                                         .init(description: "B", unitPriceCents: nil, unitLabel: "2")])
+        XCTAssertNil(out?.unitPriceCents)
+        XCTAssertEqual(out?.unitLabel, "")
+    }
+}
+
+final class UnpricedLineTests: XCTestCase {
+    func testUnpricedLineShowsNoPrice() {
+        let doc = InvoiceDocument(number: 7, date: Date(), business: BusinessInfo(), clientName: "Mary",
+                                  lines: [InvoiceLine(description: "Paint kitchen", quantity: 1, priceCents: 45000),
+                                          InvoiceLine(description: "Clean floor", quantity: 1, priceCents: nil)])
+        XCTAssertEqual(doc.totalCents, 45000)
+        let text = InvoiceRenderer.plainText(doc)
+        XCTAssertTrue(text.contains("- Clean floor\n") || text.hasSuffix("- Clean floor"))
+        XCTAssertFalse(text.contains("Clean floor: 1 x $0.00"))
+        XCTAssertFalse(InvoiceRenderer.html(doc).contains("$0.00"))
+    }
+}

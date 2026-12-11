@@ -19,7 +19,7 @@ enum InvoiceBuilder {
                     description: $0.itemDescription,
                     details: $0.details,
                     quantity: $0.quantity,
-                    unitPriceCents: $0.unitPriceCents ?? 0,
+                    priceCents: $0.unitPriceCents,
                     group: $0.unitLabel.isEmpty ? nil : PropertyCatalog.heading(for: $0.unitLabel)
                 )
             },
@@ -173,7 +173,7 @@ enum InvoiceBuilder {
             out.append("One of the other email addresses looks wrong.")
         }
         if job.items.isEmpty { out.append("There are no items on this job.") }
-        if job.hasMissingPrices { out.append("Some items don't have a price yet.") }
+        if job.hasMissingPrices { out.append("Some items don't have a price. They'll show on the invoice with no price.") }
         return out
     }
 }

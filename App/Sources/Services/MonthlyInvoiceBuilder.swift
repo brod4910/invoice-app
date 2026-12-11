@@ -75,7 +75,7 @@ enum MonthlyInvoiceBuilder {
                     description: item.itemDescription,
                     details: details,
                     quantity: item.quantity,
-                    unitPriceCents: item.unitPriceCents ?? 0
+                    priceCents: item.unitPriceCents
                 )))
             }
         }
@@ -165,7 +165,7 @@ enum MonthlyInvoiceBuilder {
                 JobRecord.Item(description: unitPrefix(charge.unitLabel) + "Monthly: " + charge.itemDescription,
                                quantity: charge.quantity, unitPriceCents: charge.unitPriceCents)
             } + jobs.flatMap(\.sortedItems).map { item in
-                // Keeps "NO PRICE" visible in the record, where the invoice shows $0.00.
+                // Keeps "NO PRICE" visible in the record, where the invoice shows no price.
                 JobRecord.Item(description: unitPrefix(item.unitLabel) + item.itemDescription,
                                quantity: item.quantity, unitPriceCents: item.unitPriceCents)
             },

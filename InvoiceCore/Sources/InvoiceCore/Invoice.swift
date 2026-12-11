@@ -38,13 +38,24 @@ public struct InvoiceLine: Equatable, Sendable {
     /// The unit this line is for on a monthly property invoice ("Unit 2B"). Lines with the same
     /// group sit together under a heading with a subtotal. nil: no heading (or the whole property).
     public var group: String?
+    /// False when Dad gave no price (usually work bundled into another item's price):
+    /// the invoice shows the description only, with no quantity, price or amount.
+    public var hasPrice: Bool
 
-    public init(description: String, details: String? = nil, quantity: Double, unitPriceCents: Int, group: String? = nil) {
+    public init(description: String, details: String? = nil, quantity: Double, unitPriceCents: Int, group: String? = nil,
+                hasPrice: Bool = true) {
         self.description = description
         self.details = details
         self.quantity = quantity
-        self.unitPriceCents = unitPriceCents
+        self.unitPriceCents = hasPrice ? unitPriceCents : 0
         self.group = group
+        self.hasPrice = hasPrice
+    }
+
+    /// For an item whose price may be missing.
+    public init(description: String, details: String? = nil, quantity: Double, priceCents: Int?, group: String? = nil) {
+        self.init(description: description, details: details, quantity: quantity, unitPriceCents: priceCents ?? 0,
+                  group: group, hasPrice: priceCents != nil)
     }
 
     public var totalCents: Int { Money.lineTotal(quantity: quantity, unitPriceCents: unitPriceCents) }
