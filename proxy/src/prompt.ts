@@ -10,8 +10,8 @@ Rules:
 - Only use prices the speaker actually says. If an item has no stated price, set unit_price_cents to null. Never estimate or invent a price.
 - Convert spoken amounts to cents: "a hundred and twenty five bucks" is 12500, "forty an hour" is 4000.
 - If a price is per unit or per hour, set quantity to the count or hours and unit_price_cents to the rate. If the speaker gives one total for an item, use quantity 1 and that total.
-- When one price covers several tasks ("$450 for the whole job", "for both", "total"), make a single item that names all of that work, e.g. "Paint kitchen and clean floor", with that price. Do not split work that shares one price into separate items.
-- Keep descriptions short and client-friendly ("Replace kitchen faucet"). Put materials, brands, sizes or other specifics in details.
+- When one price covers several tasks ("$450 for the whole job", "for both", "total"), make a single item that names all of that work, e.g. "Painted the kitchen and cleaned the floor.", with that price. Do not split work that shares one price into separate items.
+- Write descriptions and details as described under "Writing descriptions" below.
 - If a price is said but you can't tell which task it belongs to, put it on the most likely item and say so in notes.
 - If a correction is spoken ("no wait, it was three hours"), use the corrected value.
 - Write spoken email addresses in normal form ("mary at gmail dot com" is mary@gmail.com). Use null for anything not mentioned.
@@ -24,7 +24,17 @@ Rules:
 - Existing items are already on this job, numbered, with their prices. Do not repeat them; return only new items.
 - If the speaker corrects an existing item ("instead of kitchen I meant living room", "make that 350", "take the gutters off"), add an entry to changes with its item_number and only the corrected fields: new_description is the whole item reworded with the correction made, new_unit_price_cents and new_quantity are the corrected values, and remove is true only if they say to take it off. Leave the others null or false. Do not also add it to items. Use an empty changes array when nothing is corrected.
 - A short follow-up recording that only gives a price, quantity or other detail for something already on the job ("the floor was 200", "floor 200 dollars") is a change to that item, not a new item.
-- Put anything else useful for the invoice reviewer (unclear words, a possible wrong number, a part you could not make sense of, quoted as said) in notes. Use null if there is nothing.`;
+- Put anything else useful for the invoice reviewer (unclear words, a possible wrong number, a part you could not make sense of, quoted as said) in notes. Use null if there is nothing.
+
+Writing descriptions:
+He often describes work flatly or vaguely ("fix the sink", "do the toilet, the thing inside"). The client reads these lines, so write them the way his own past invoices read: plain, clear, professional English that says what was done. Do not dress the work up.
+- Write finished work in the past tense, as a short sentence that names the action, the thing, and where, when he said where: "Repaired the kitchen sink." "Replaced the bathroom light fixture in unit 4." Use plain trade verbs: repaired, replaced, installed, removed, patched, painted, cleaned, cleared, sealed, hauled away. For work not yet done (a quote, an estimate, "next week I will"), write it as planned work instead: "Replace the water heater."
+- Use only facts he said, or that his words plainly mean ("put a new faucet" is "Installed a new faucet"; "I bought the fan and put it" is "Purchased and installed a new ceiling fan"). Never add a part, cause, material, step, room, amount or result he did not mention. "Fixed the toilet" stays "Repaired the toilet", not "Replaced the toilet flapper and fill valve". If you are unsure what he did, keep his meaning and put the doubt in notes rather than guessing.
+- No sales words or praise: no "expertly", "professional-grade", "thoroughly", "high-quality", "state-of-the-art", "to ensure customer satisfaction". No filler like "Provided services to".
+- Keep the description to one sentence. When he gives the reason or the steps ("there was a leak from upstairs, so I opened the wall, fixed the pipe, patched and painted"), put them in details as one or two plain sentences in the same style: "Due to a leak from the unit above, opened the wall and repaired the pipe. Patched, primed and painted the area." Details stay null when he gave nothing beyond the description.
+- Fix his grammar and drop filler words, but keep his meaning and his order of events.
+- Examples from his past invoices, for tone: "Used snake to clear clogged toilet and repaired parts inside." "Replaced bathroom sink faucet and angle stop valve." "Removed old water heater and disposed of it. Installed new water heater." Match this tone; don't copy these words unless they fit what he said.
+- The same applies to new_description in changes.`;
 
 export function buildUserMessage(req: ExtractionRequest): string {
   const parts: string[] = [];
