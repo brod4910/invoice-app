@@ -1,29 +1,32 @@
 import Foundation
 import InvoiceCore
 
-/// Business details set once (by Brian) in Settings. Stored in UserDefaults.
+/// Business details. Name, address and contact are fixed below; terms, tax and invoice numbers live in UserDefaults.
 enum BusinessSettings {
     private static let defaults = UserDefaults.standard
 
     enum Key {
-        static let name = "business.name"
-        static let owner = "business.owner"
-        static let address = "business.address"
-        static let phone = "business.phone"
-        static let email = "business.email"
         static let terms = "business.terms"
         static let tax = "business.taxPercent"
         static let nextInvoice = "business.nextInvoiceNumber"
         static let recordEmail = "business.jobRecordEmail"
     }
 
+    /// The only business details used on invoices and emails (Brian, 2026-12-11). Fixed here,
+    /// not editable on the phone, so nothing else can creep onto an invoice.
+    static let ownerName = "Lorenzo Rodriguez"
+    static let businessName = "Dependable Maintenance"
+    static let address = "5137 W 137th Pl\nHawthorne, CA 90250"
+    static let phone = "310-220-9106"
+    static let email = "dependablemain@gmail.com"
+
     static var info: BusinessInfo {
         BusinessInfo(
-            name: defaults.string(forKey: Key.name) ?? "",
-            ownerName: defaults.string(forKey: Key.owner) ?? "",
-            address: defaults.string(forKey: Key.address) ?? "",
-            phone: defaults.string(forKey: Key.phone) ?? "",
-            email: defaults.string(forKey: Key.email) ?? "",
+            name: businessName,
+            ownerName: ownerName,
+            address: address,
+            phone: phone,
+            email: email,
             paymentTerms: defaults.string(forKey: Key.terms) ?? "",
             taxRatePercent: defaults.double(forKey: Key.tax)
         )

@@ -3,13 +3,8 @@ import SwiftUI
 /// Set up once (by Brian). Business details appear at the top of every invoice.
 struct SettingsView: View {
     @Environment(GmailClient.self) private var gmail
-    @AppStorage(BusinessSettings.Key.name) private var name = ""
     @AppStorage(BusinessSettings.Key.recordEmail) private var recordEmail = ""
     @AppStorage("recorder.talkMeThrough") private var talkMeThrough = true
-    @AppStorage(BusinessSettings.Key.owner) private var owner = ""
-    @AppStorage(BusinessSettings.Key.address) private var address = ""
-    @AppStorage(BusinessSettings.Key.phone) private var phone = ""
-    @AppStorage(BusinessSettings.Key.email) private var email = ""
     @AppStorage(BusinessSettings.Key.terms) private var terms = ""
     @AppStorage(BusinessSettings.Key.tax) private var taxPercent = 0.0
     @AppStorage(BusinessSettings.Key.nextInvoice) private var nextInvoice = 1
@@ -101,14 +96,18 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Business") {
-                TextField("Business name", text: $name)
-                TextField("Your name", text: $owner)
-                TextField("Address", text: $address, axis: .vertical)
-                TextField("Phone", text: $phone).keyboardType(.phonePad)
-                TextField("Email", text: $email)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(BusinessSettings.businessName).font(.headline)
+                    Text(BusinessSettings.ownerName)
+                    Text(BusinessSettings.address)
+                    Text(BusinessSettings.phone)
+                    Text(BusinessSettings.email)
+                }
+            } header: {
+                Text("Business")
+            } footer: {
+                Text("Shown at the top of every invoice.")
             }
 
             Section {

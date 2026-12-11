@@ -5,7 +5,8 @@ public enum InvoiceRenderer {
     public static func html(_ doc: InvoiceDocument) -> String {
         let b = doc.business
         let headerName = escape(b.name.isEmpty ? b.ownerName : b.name)
-        let contact = [b.address, b.phone, b.email].filter { !$0.isEmpty }.map(escape).joined(separator: "<br>")
+        let owner = b.name.isEmpty ? "" : b.ownerName
+        let contact = [owner, b.address, b.phone, b.email].filter { !$0.isEmpty }.map(escape).joined(separator: "<br>")
         let cell = "padding:8px 6px;border-bottom:1px solid #e5e5e5;vertical-align:top;"
         let right = "text-align:right;white-space:nowrap;"
 
@@ -90,6 +91,7 @@ public enum InvoiceRenderer {
         let b = doc.business
         var out: [String] = []
         out.append(b.name.isEmpty ? b.ownerName : b.name)
+        if !b.name.isEmpty, !b.ownerName.isEmpty { out.append(b.ownerName) }
         out.append(contentsOf: [b.address, b.phone, b.email].filter { !$0.isEmpty })
         out.append("")
         out.append("INVOICE #\(doc.formattedNumber)  \(formatDate(doc.date))")
