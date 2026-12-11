@@ -96,19 +96,6 @@ struct SettingsView: View {
                 }
             }
 
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(BusinessSettings.businessName).font(.headline)
-                    Text(BusinessSettings.ownerName)
-                    Text(BusinessSettings.address)
-                    Text(BusinessSettings.phone)
-                    Text(BusinessSettings.email)
-                }
-            } header: {
-                Text("Business")
-            } footer: {
-                Text("Shown at the top of every invoice.")
-            }
 
             Section {
                 Toggle("Talk me through new jobs", isOn: $talkMeThrough)
