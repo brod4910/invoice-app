@@ -83,6 +83,8 @@ struct JobDetailView: View {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("More")
             }
         }
+        // Simulator only: type more for this job, since the Mac's mic can't be used there.
+        .simulatorTyping(job: job)
         .onAppear { processor.jobScreenOpened(job) }
         // Was the invoice sent from Gmail since it was last checked?
         .task { await SentTracker.refresh(context: context, gmail: gmail) }

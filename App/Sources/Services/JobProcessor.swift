@@ -58,6 +58,25 @@ final class JobProcessor {
         Task { await process(recording) }
     }
 
+    #if targetEnvironment(simulator)
+    /// Simulator only (the Mac's microphone can't be used there): typed text stands in for what
+    /// was heard. It is handled exactly like a spoken recording (filler words cleaned, then
+    /// written up by Claude through the proxy), not like an email. Never built for a real iPhone.
+    @discardableResult
+    func addTyped(_ text: String, to existing: Job?) -> Job {
+        let job = existing ?? Job()
+        if existing == nil { context.insert(job) }
+        let recording = Recording(fileName: "typed-\(UUID().uuidString).m4a", duration: 0)
+        recording.transcript = TranscriptCleaner.clean(text)
+        context.insert(recording)
+        recording.job = job
+        if job.status == .invoiced { job.status = .draft }
+        try? context.save()
+        Task { await process(recording) }
+        return job
+    }
+    #endif
+
     private func discard(_ recording: Recording) {
         let job = recording.job
         try? FileManager.default.removeItem(at: recording.fileURL)

@@ -78,6 +78,8 @@ struct HomeView: View {
             }
             .navigationTitle("Jobs")
             .routeDestinations()
+            // Simulator only: type what Dad would say, since the Mac's mic can't be used there.
+            .simulatorTyping(job: nil) { job in navigator.path = [.job(job)] }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { navigator.open(.settings) } label: {
