@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 // Testing in the iOS Simulator, where the Mac's microphone can't be used: a keyboard button
@@ -44,6 +45,7 @@ private struct SimulatorTypingSheet: View {
     let onNewJob: (Job) -> Void
     @Environment(JobProcessor.self) private var processor
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @State private var text = ""
 
     var body: some View {
@@ -57,7 +59,21 @@ private struct SimulatorTypingSheet: View {
                 } footer: {
                     Text("Simulator only. Treated like a spoken recording: filler words are cleaned, then Claude writes up the items.")
                 }
-                Section("Samples") {
+                if job == nil {
+                    Section {
+                        Button("Add a finished job, ready for Gmail") {
+                            finish(SimulatorFinishedJobs.ready(in: context))
+                        }
+                        Button("Add a job whose invoice was sent") {
+                            finish(SimulatorFinishedJobs.sent(in: context))
+                        }
+                    } header: {
+                        Text("Finished sample jobs")
+                    } footer: {
+                        Text("Filled in straight away (client, place, priced items, words and notes), without Claude.")
+                    }
+                }
+                Section("Samples to type") {
                     ForEach(SimulatorSamples.all, id: \.title) { sample in
                         Button(sample.title) { text = sample.text }
                     }
@@ -77,10 +93,98 @@ private struct SimulatorTypingSheet: View {
         }
     }
 
+    private func finish(_ made: Job) {
+        dismiss()
+        onNewJob(made)
+    }
+
     private func submit() {
         let made = processor.addTyped(text, to: job)
         dismiss()
         if job == nil { onNewJob(made) }
+    }
+}
+
+/// Complete made-up jobs, put straight into the app to see what a finished job looks like.
+/// Client and place are made up; the email is example.com so a draft goes nowhere real.
+@MainActor
+private enum SimulatorFinishedJobs {
+    static let transcript = """
+    OK so this is for Ocean View Apartments, 320 Wilshire Boulevard, apartment 4B. So I go there \
+    today and the kitchen faucet it was leaking bad, so I change the faucet, the Moen one, the \
+    cartridge also, that one is one hundred eighty five dollars. Then the bathroom, the toilet, I \
+    change the flapper and the fill valve, sixty five. And also I check the smoke detector in the \
+    hallway, I put new battery, that's fifteen. And the closet door in the bedroom was off the \
+    track, I fix it, put new rollers, seventy five. Yeah, that's it.
+    """
+
+    static func ready(in context: ModelContext) -> Job {
+        make(in: context, daysAgo: 0)
+    }
+
+    static func sent(in context: ModelContext) -> Job {
+        let job = make(in: context, daysAgo: 6)
+        let invoice = Invoice(number: 900, sentTo: job.client?.email ?? "", gmailDraftID: "", totalCents: job.totalCents)
+        context.insert(invoice)
+        invoice.job = job
+        invoice.fingerprint = InvoiceBuilder.fingerprint(for: job)
+        invoice.sentAt = job.jobDate.addingTimeInterval(86_400)
+        job.status = .invoiced
+        try? context.save()
+        return job
+    }
+
+    private static func make(in context: ModelContext, daysAgo: Double) -> Job {
+        let client = sampleClient(in: context)
+        let property = client.properties.first ?? {
+            let place = ClientProperty(address: "320 Wilshire Blvd, Santa Monica, CA", name: "Ocean View Apartments")
+            place.unitNames = ["4A", "4B", "4C"]
+            context.insert(place)
+            place.client = client
+            return place
+        }()
+
+        let job = Job(jobDate: Date().addingTimeInterval(-daysAgo * 86_400))
+        context.insert(job)
+        job.client = client
+        job.property = property
+        job.title = "Kitchen faucet and bathroom repairs"
+        job.status = .ready
+
+        let recording = Recording(fileName: "sample-\(UUID().uuidString).m4a", duration: 48)
+        recording.recordedAt = job.jobDate
+        recording.transcript = transcript
+        recording.state = .done
+        recording.notes = "Heard \"wheelchair Boulevard\"; taken as 320 Wilshire Boulevard."
+        context.insert(recording)
+        recording.job = job
+        job.notes = recording.notes
+
+        let items: [(String, String, Int?)] = [
+            ("Replaced leaking kitchen faucet", "Moen faucet and new cartridge", 18_500),
+            ("Replaced toilet flapper and fill valve", "Bathroom toilet", 6_500),
+            ("Replaced smoke detector battery", "Hallway", 1_500),
+            ("Fixed bedroom closet door", "Door was off the track; put in new rollers", 7_500),
+        ]
+        for (index, (text, details, cents)) in items.enumerated() {
+            let line = LineItem(description: text, details: details, unitPriceCents: cents, sortIndex: index,
+                                sourceRecordingID: recording.id)
+            line.unitLabel = "4B"
+            context.insert(line)
+            line.job = job
+        }
+        try? context.save()
+        return job
+    }
+
+    /// One shared sample client, so adding several sample jobs doesn't make duplicates.
+    private static func sampleClient(in context: ModelContext) -> Client {
+        let name = "Ocean View Apartments (sample)"
+        let existing = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.name == name }))) ?? []
+        if let client = existing.first { return client }
+        let client = Client(name: name, email: "manager@example.com", phone: "(310) 555-0142")
+        context.insert(client)
+        return client
     }
 }
 
