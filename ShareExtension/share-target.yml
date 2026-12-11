@@ -1,0 +1,45 @@
+# The Share button (turned off for now, Brian 2026-12-11). Text and photos shared from Mail,
+# Messages or Photos become a new job. To turn it back on, in project.yml:
+# 1. Add this target under `targets:`.
+# 2. In the InvoiceApp target add, under dependencies:
+#      - target: InvoiceShare
+#    and next to dependencies:
+#      entitlements:
+#        path: App/Resources/InvoiceApp.entitlements
+#        properties:
+#          com.apple.security.application-groups: [group.$(APP_BUNDLE_ID)]
+#    and under info > properties:
+#      AppGroup: group.$(APP_BUNDLE_ID)
+# 3. Run xcodegen generate. The app code that picks up shares (SharedImports) is already in.
+  InvoiceShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).share
+        DEVELOPMENT_TEAM: $(APP_TEAM_ID)
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Invoices
+    entitlements:
+      path: ShareExtension/InvoiceShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(APP_BUNDLE_ID)]
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        AppGroup: group.$(APP_BUNDLE_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20

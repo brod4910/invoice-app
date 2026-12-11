@@ -95,7 +95,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Jobs from email")
                 } footer: {
-                    Text("Looks at the last two weeks of inbox mail from clients and people you've emailed, and shows real work requests on the home screen. For someone new, select the text of their email or message, tap Share, and pick Invoices.\(emailJobs.mutedSenders.isEmpty ? "" : " Email from the people listed above is never shown.")")
+                    Text("Looks at the last two weeks of inbox mail from clients and people you've emailed, and shows real work requests on the home screen. Mail from someone you've never emailed is skipped.\(emailJobs.mutedSenders.isEmpty ? "" : " Email from the people listed above is never shown.")")
                 }
             }
 
