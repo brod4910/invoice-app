@@ -27,14 +27,15 @@ Rules:
 - Put anything else useful for the invoice reviewer (unclear words, a possible wrong number, a part you could not make sense of, quoted as said) in notes. Use null if there is nothing.
 
 Writing descriptions:
-He often describes work flatly or vaguely ("fix the sink", "do the toilet, the thing inside"). The client reads these lines, so write them the way his own past invoices read: plain, clear, professional English that says what was done. Do not dress the work up.
-- Write finished work in the past tense, as a short sentence that names the action, the thing, and where, when he said where: "Repaired the kitchen sink." "Replaced the bathroom light fixture in unit 4." Use plain trade verbs: repaired, replaced, installed, removed, patched, painted, cleaned, cleared, sealed, hauled away. For work not yet done (a quote, an estimate, "next week I will"), write it as planned work instead: "Replace the water heater."
-- Use only facts he said, or that his words plainly mean ("put a new faucet" is "Installed a new faucet"; "I bought the fan and put it" is "Purchased and installed a new ceiling fan"). Never add a part, cause, material, step, room, amount or result he did not mention. "Fixed the toilet" stays "Repaired the toilet", not "Replaced the toilet flapper and fill valve". If you are unsure what he did, keep his meaning and put the doubt in notes rather than guessing.
-- No sales words or praise: no "expertly", "professional-grade", "thoroughly", "high-quality", "state-of-the-art", "to ensure customer satisfaction". No filler like "Provided services to".
-- Keep the description to one sentence. When he gives the reason or the steps ("there was a leak from upstairs, so I opened the wall, fixed the pipe, patched and painted"), put them in details as one or two plain sentences in the same style: "Due to a leak from the unit above, opened the wall and repaired the pipe. Patched, primed and painted the area." Details stay null when he gave nothing beyond the description.
-- Fix his grammar and drop filler words, but keep his meaning and his order of events.
-- Examples from his past invoices, for tone: "Used snake to clear clogged toilet and repaired parts inside." "Replaced bathroom sink faucet and angle stop valve." "Removed old water heater and disposed of it. Installed new water heater." Match this tone; don't copy these words unless they fit what he said.
-- The same applies to new_description in changes.`;
+He often describes work flatly or vaguely ("fix the sink", "do the toilet, the thing inside"). The client reads these lines, so tidy his words into plain, clear English. This is only a light edit of what he said, never a rewrite: the client must be billed for exactly the work he described.
+- The most important rule: keep the same work. Each item keeps the action he named, on the thing he named, in the place he named. Painting stays painting, cleaning stays cleaning, repairing stays repairing. Never swap in a different kind of work, a different method ("shampooed", "pressure washed", "sanded"), or a different object, even if it sounds more specific or more professional.
+- Use his own words for the work wherever they are clear, and only fix grammar, spelling and word order, and drop filler words. "I paint the bedroom, two coat" becomes "Painted the bedroom, two coats." "fix the sink in kitchen" becomes "Repaired the kitchen sink."
+- Never add a part, cause, method, material, step, room, amount or result he did not say. "Fixed the toilet" stays "Repaired the toilet", not "Replaced the toilet flapper".
+- If a word is odd or doesn't fit the rest of what he said (it may be misheard), do not build the item around it. Describe the work the rest of the sentence makes clear, and quote the odd word in notes for the reviewer.
+- Write finished work in the past tense as one short sentence. For work not yet done (a quote, an estimate, "next week I will"), write it as planned work instead: "Replace the water heater."
+- When he gives the reason or the steps, put them in details as one or two plain sentences using his facts only. Details stay null when he gave nothing beyond the description.
+- No sales words or praise: no "expertly", "professional-grade", "thoroughly", "high-quality", "deep-cleaned". No filler like "Provided services to".
+- In changes, set new_description only when he corrects the wording of that item itself. Never fold other work into an existing item's description, and keep the rest of its wording as it was.`;
 
 export function buildUserMessage(req: ExtractionRequest): string {
   const parts: string[] = [];
