@@ -13,6 +13,9 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
     public var notes: String?
     /// Spoken corrections to items already on the job ("instead of kitchen I meant living room").
     public var changes: [ItemChange]
+    /// For an address that isn't a known property: real addresses it may be, best first,
+    /// in full ("320 Wilshire Blvd, Santa Monica, CA"). The app checks each on Apple Maps.
+    public var addressCandidates: [String]
 
     public init(
         clientName: String? = nil,
@@ -23,7 +26,8 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         items: [ExtractedItem] = [],
         notes: String? = nil,
         changes: [ItemChange] = [],
-        property: String? = nil
+        property: String? = nil,
+        addressCandidates: [String] = []
     ) {
         self.clientName = clientName
         self.clientEmail = clientEmail
@@ -34,6 +38,7 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         self.notes = notes
         self.changes = changes
         self.property = property
+        self.addressCandidates = addressCandidates
     }
 
     public init(from decoder: Decoder) throws {
@@ -49,6 +54,8 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         // Older servers don't send changes.
         changes = try c.decodeIfPresent([ItemChange].self, forKey: .changes) ?? []
+        // Older servers don't send address candidates.
+        addressCandidates = try c.decodeIfPresent([String].self, forKey: .addressCandidates) ?? []
     }
 
     enum CodingKeys: String, CodingKey {
@@ -61,6 +68,7 @@ public struct ExtractionResult: Codable, Equatable, Sendable {
         case items
         case notes
         case changes
+        case addressCandidates = "address_candidates"
     }
 }
 

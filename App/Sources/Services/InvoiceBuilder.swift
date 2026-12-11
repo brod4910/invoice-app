@@ -199,6 +199,7 @@ enum InvoiceBuilder {
         if job.client?.otherEmails.contains(where: { !$0.isEmpty && !EmailAddress.isPlausible($0) }) == true {
             out.append("One of the other email addresses looks wrong.")
         }
+        if job.needsAddressCheck { out.append("The address couldn't be checked on the map. Tap the address to check it.") }
         if job.items.isEmpty { out.append("There are no items on this job.") }
         if job.hasMissingPrices { out.append("Some items don't have a price. They'll show on the invoice with no price.") }
         return out

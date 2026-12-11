@@ -57,6 +57,11 @@ final class Job {
     /// The spoken client name when it couldn't be matched to one past client (ambiguous).
     /// Non-empty means the job screen asks "Which client is this?".
     var clientNameHint: String = ""
+    /// Set when a spoken address matching no known place couldn't be confirmed on Apple Maps,
+    /// or fits more than one real address. The job screen asks to check it.
+    var addressNeedsCheck: Bool = false
+    /// The real addresses Apple Maps found for it, when more than one fits.
+    var addressChoices: [String] = []
     var statusRaw: String = JobStatus.draft.rawValue
     var client: Client?
     /// Where the work was, when it's one of the client's known places.
@@ -118,6 +123,9 @@ final class Job {
 
     /// The invoice drafted for this job, if any (one per job; re-drafting updates it).
     var latestInvoice: Invoice? { invoices.max { $0.updatedAt < $1.updatedAt } }
+
+    /// The address was spoken, isn't a known place, and Apple Maps couldn't settle it.
+    var needsAddressCheck: Bool { addressNeedsCheck && property == nil && !address.isEmpty }
 
     var needsClientChoice: Bool { client == nil && !clientNameHint.isEmpty }
 

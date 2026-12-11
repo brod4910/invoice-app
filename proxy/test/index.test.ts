@@ -14,6 +14,7 @@ const sample = {
   client_phone: null,
   job_address: "12 Oak St",
   job_title: "Fence repair",
+  address_candidates: ["12 Oak St, Los Angeles, CA"],
   property: null,
   items: [{ description: "Replace fence boards", quantity: 12, unit_price_cents: 1500, details: "Cedar", unit: null }],
   notes: null,

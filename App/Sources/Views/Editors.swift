@@ -165,6 +165,11 @@ struct ClientEditor: View {
             client.phone = phone
         }
         let addressChanged = job.address != address && !AddressMatching.same(job.address, address)
+        // Typed in by hand, so it no longer needs checking on the map.
+        if job.address != address {
+            job.addressNeedsCheck = false
+            job.addressChoices = []
+        }
         job.address = address
         if job.client != nil { job.clientNameHint = "" }
         // A different client, or an address somewhere else, means a different place.

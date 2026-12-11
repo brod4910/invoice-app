@@ -7,6 +7,12 @@ export const ExtractionSchema = z.object({
   client_phone: z.string().nullable(),
   job_address: z.string().nullable(),
   job_title: z.string().nullable(),
+  /**
+   * For a spoken address that matches no known property: real Los Angeles-area addresses it
+   * may be, best first, written in full ("320 Wilshire Blvd, Santa Monica, CA"). The app looks
+   * each one up on Apple Maps. Empty when the work was at a known property or no address was said.
+   */
+  address_candidates: z.array(z.string()),
   /** The code of the known property the work was at ("P3"), or null if none fits. */
   property: z.string().nullable(),
   items: z.array(

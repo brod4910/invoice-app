@@ -294,12 +294,18 @@ final class JobProcessor {
                 knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
             )
             let result = try await ExtractionClient.extract(request, existing: existing)
+            let addressBefore = job.address
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
             apply(result, to: job, from: recording, overwrite: overwrite, catalog: catalog)
             // A written address isn't misheard, so a new one is added to the client's places.
             if recording.isWritten, job.property == nil { resolveProperty(for: job, addingNew: true) }
             recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // A spoken address that isn't a known place is looked up on Apple Maps.
+            if !recording.isWritten, let heard = result.jobAddress, job.address == heard,
+               heard != addressBefore || overwrite {
+                await confirmAddress(of: job, heard: heard, readings: result.addressCandidates, recording: recording)
+            }
             finishReplacing(replaced, with: recording)
             recording.state = .done
             recording.lastError = ""
@@ -383,8 +389,50 @@ final class JobProcessor {
             forgetProperty(of: job, unlessAt: address)
             job.address = address
             // The address can settle which past client this is, or help find their email.
+            job.addressNeedsCheck = false
+            job.addressChoices = []
             apply(ExtractionResult(property: matched?.property), to: job, from: recording, catalog: catalog)
+            if picked == nil {
+                await confirmAddress(of: job, heard: address, readings: matched?.addressCandidates ?? [], recording: recording)
+            }
         }
+    }
+
+    /// Looks up an address that matched no known place on Apple Maps, trying Claude's
+    /// sound-alike readings too ("320 wheelchair boulevard" may be 320 Wilshire Blvd). One real
+    /// address fits: it replaces the words with the full street, city and ZIP. Several, or none:
+    /// the words stay and the job screen asks to check it. Either way a note says what happened;
+    /// the transcript is never changed.
+    private func confirmAddress(of job: Job, heard: String, readings: [String], recording: Recording) async {
+        guard job.property == nil, !heard.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let (outcome, reached) = await AddressFinder.check([heard] + readings)
+        // Changed by hand, or placed at a known property, while Maps was being asked.
+        guard !job.isGone, job.address == heard, job.property == nil else { return }
+        let note: String?
+        switch outcome {
+        case .confirmed(let full):
+            job.address = AddressConfirming.keepingUnit(of: heard, in: full)
+            job.addressNeedsCheck = false
+            job.addressChoices = []
+            note = AddressMatching.normalize(full) == AddressMatching.normalize(heard)
+                ? nil : "Address \"\(heard)\" found on Apple Maps as \(job.address)."
+            // The full address may be one of the client's places.
+            resolveProperty(for: job)
+        case .choices(let options):
+            job.addressNeedsCheck = true
+            job.addressChoices = options
+            note = "Address \"\(heard)\" could be more than one place on Apple Maps: \(options.joined(separator: "; ")). Check which one."
+        case .notFound:
+            job.addressNeedsCheck = true
+            job.addressChoices = []
+            note = reached
+                ? "Address \"\(heard)\" wasn't found on Apple Maps. Check it against the recording."
+                : "Couldn't reach Apple Maps to check the address \"\(heard)\". Check it against the recording."
+        }
+        if let note {
+            recording.notes = [recording.notes, note].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        try? context.save()
     }
 
     /// Changes one item from what was said about it. Just a price changes just the price;
@@ -467,6 +515,10 @@ final class JobProcessor {
                        catalog: [(property: ClientProperty, entry: PropertyEntry)] = []) {
         if let address = result.jobAddress, job.address.isEmpty || overwrite {
             if overwrite { forgetProperty(of: job, unlessAt: address) }
+            if job.address != address {
+                job.addressNeedsCheck = false
+                job.addressChoices = []
+            }
             job.address = address
         }
         var clientSettled = false

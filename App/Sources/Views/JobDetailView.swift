@@ -20,6 +20,8 @@ struct JobDetailView: View {
     @State private var editingClient = false
     @State private var pickingClient = false
     @State private var pickingProperty = false
+    /// Apple Maps couldn't settle a spoken address: choose one it found, keep it, or change it.
+    @State private var checkingAddress = false
     @State private var combiningItems = false
     @State private var confirmDelete = false
     @State private var updatingDraft = false
@@ -98,6 +100,23 @@ struct JobDetailView: View {
         .sheet(isPresented: $pickingClient) { ClientPickerView(job: job) }
         .sheet(isPresented: $pickingProperty) { PropertyPickerView(job: job) }
         .sheet(isPresented: $combiningItems) { CombineItemsView(job: job) }
+        .confirmationDialog(job.addressChoices.isEmpty ? "Check the address" : "Which address is it?",
+                            isPresented: $checkingAddress, titleVisibility: .visible) {
+            ForEach(job.addressChoices, id: \.self) { option in
+                Button(option) { useAddress(option) }
+            }
+            Button("Keep it as it is") {
+                job.addressNeedsCheck = false
+                job.addressChoices = []
+                try? context.save()
+            }
+            Button("Change the address") { changing = ChangeRequest(target: .address) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(job.addressChoices.isEmpty
+                 ? "\"\(job.address)\" wasn't found on Apple Maps."
+                 : "\"\(job.address)\" could be more than one place on Apple Maps.")
+        }
         .confirmationDialog(
             "Put it in Gmail anyway?",
             isPresented: Binding(get: { draftWarnings != nil }, set: { if !$0 { draftWarnings = nil } }),
@@ -201,6 +220,16 @@ extension JobDetailView {
                     .font(.body.weight(.medium))
                 }
                 .buttonStyle(FieldBoxStyle(tint: BoxColor.address))
+                if job.needsAddressCheck {
+                    Button { checkingAddress = true } label: {
+                        Label(job.addressChoices.isEmpty ? "Address not found on the map. Tap to check."
+                                                         : "Which address is it? Tap to choose.",
+                              systemImage: "questionmark.circle.fill")
+                            .font(.title3.bold())
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if let property = job.property, !property.name.isEmpty {
                     Label(property.name, systemImage: "building.2")
                         .font(.body.weight(.medium))
@@ -395,6 +424,15 @@ extension JobDetailView {
     }
 
     /// Drafts right away, or first asks if something's missing (it can still go to drafts).
+    /// One of the real addresses Apple Maps found, picked by hand.
+    fileprivate func useAddress(_ address: String) {
+        job.address = AddressConfirming.keepingUnit(of: job.address, in: address)
+        job.addressNeedsCheck = false
+        job.addressChoices = []
+        processor.resolveProperty(for: job)
+        try? context.save()
+    }
+
     fileprivate func checkThenDraft() {
         let warnings = InvoiceBuilder.warnings(for: job)
         if warnings.isEmpty {
