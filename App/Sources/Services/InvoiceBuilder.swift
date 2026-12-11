@@ -54,6 +54,14 @@ enum InvoiceBuilder {
         return invoice.fingerprint != fingerprint(for: job)
     }
 
+    /// The job is done with: its invoice (or its month's invoice) was sent and nothing changed
+    /// since. Such jobs leave the job lists and are found under Sent invoices.
+    static func isFinished(_ job: Job) -> Bool {
+        if job.monthlyInvoice?.sent == true { return true }
+        guard job.latestInvoice?.isSent == true else { return false }
+        return !changedSinceSent(job)
+    }
+
     /// True when the job was changed after its invoice was sent.
     static func changedSinceSent(_ job: Job) -> Bool {
         guard let invoice = job.latestInvoice, invoice.isSent else { return false }

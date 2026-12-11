@@ -10,6 +10,7 @@ enum Route: Hashable {
     case monthlyInvoices
     case monthlyInvoice(ClientProperty, Date)
     case invoicePreview(Job)
+    case sentInvoices
 }
 
 /// The main stack's path, shared with the screens on it so a button can open the next screen.
@@ -36,6 +37,7 @@ extension View {
             case .monthlyInvoices: MonthlyInvoicesView()
             case .monthlyInvoice(let property, let month): MonthlyInvoiceView(property: property, month: month)
             case .invoicePreview(let job): InvoicePreviewView(job: job)
+            case .sentInvoices: SentInvoicesView()
             }
         }
     }

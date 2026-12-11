@@ -7,9 +7,12 @@ struct JobsListView: View {
     @Environment(\.modelContext) private var context
     @State private var deletingJob: Job?
 
+    /// Jobs whose invoice was sent are under Sent invoices instead.
+    private var openJobs: [Job] { jobs.filter { !InvoiceBuilder.isFinished($0) } }
+
     var body: some View {
         List {
-            ForEach(jobs) { job in
+            ForEach(openJobs) { job in
                 JobCardLink(job: job)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
@@ -23,10 +26,10 @@ struct JobsListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("All jobs")
+        .navigationTitle("Open jobs")
         .overlay {
-            if jobs.isEmpty {
-                ContentUnavailableView("No jobs yet", systemImage: "mic", description: Text("Tap Record a job on the first screen."))
+            if openJobs.isEmpty {
+                ContentUnavailableView(jobs.isEmpty ? "No jobs yet" : "No open jobs", systemImage: "mic", description: Text("Tap Record a job on the first screen."))
             }
         }
         .sheet(item: $deletingJob) { job in

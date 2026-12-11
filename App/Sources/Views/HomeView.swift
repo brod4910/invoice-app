@@ -39,10 +39,12 @@ struct HomeView: View {
                             .multilineTextAlignment(.center)
                     }
 
-                    if !jobs.isEmpty {
+                    // Jobs whose invoice was sent are done; they're under Sent invoices.
+                    let open = jobs.filter { !InvoiceBuilder.isFinished($0) }
+                    if !open.isEmpty {
                         Text("Recent jobs").font(.title2.bold())
                             .padding(.top, 16)
-                        ForEach(jobs.prefix(3)) { job in
+                        ForEach(open.prefix(3)) { job in
                             JobCardLink(job: job)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button { deletingJob = job } label: { Label("Delete", systemImage: "trash") }
@@ -50,12 +52,17 @@ struct HomeView: View {
                                 }
                         }
                         Button { navigator.open(.allJobs) } label: {
-                            Label("See all jobs", systemImage: "list.bullet").actionLabel()
+                            Label("See all open jobs", systemImage: "list.bullet").actionLabel()
                         }
                         .buttonStyle(.glass)
                         .padding(.top, 4)
-                        .padding(.bottom, 32)
                     }
+                    Button { navigator.open(.sentInvoices) } label: {
+                        Label("Sent invoices", systemImage: "checkmark.circle").actionLabel()
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.top, open.isEmpty ? 16 : 0)
+                    Color.clear.frame(height: 24)
                 }
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
