@@ -59,24 +59,6 @@ final class ClientMatchingTests: XCTestCase {
     }
 }
 
-final class DuplicateDetectionTests: XCTestCase {
-    func testSameClientSameDay() {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-        let morning = cal.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 9))!
-        let afternoon = cal.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15))!
-        let nextDay = cal.date(from: DateComponents(year: 2026, month: 11, day: 21, hour: 9))!
-        let a = JobFingerprint(id: UUID(), clientName: "Mary Johnson", jobDate: morning)
-        let b = JobFingerprint(id: UUID(), clientName: "mary  johnson", jobDate: afternoon)
-        let c = JobFingerprint(id: UUID(), clientName: "Mary Johnson", jobDate: nextDay)
-        let d = JobFingerprint(id: UUID(), clientName: nil, jobDate: morning)
-        let pairs = DuplicateDetection.likelyDuplicates([b, c, a, d], calendar: cal)
-        XCTAssertEqual(pairs.count, 1)
-        XCTAssertEqual(pairs[0].keep, a.id)
-        XCTAssertEqual(pairs[0].mergeIn, b.id)
-    }
-}
-
 final class InvoiceTests: XCTestCase {
     func makeDoc(tax: Double = 0) -> InvoiceDocument {
         InvoiceDocument(
@@ -112,9 +94,10 @@ final class InvoiceTests: XCTestCase {
     func testCoverNote() {
         var doc = makeDoc()
         doc.business.paymentTerms = "Due within 30 days."
+        doc.jobAddress = "12 Oak St\nSpringfield"
         let note = InvoiceRenderer.coverNoteText(doc)
         XCTAssertTrue(note.hasPrefix("Hello Mary,"))
-        XCTAssertTrue(note.contains("Attached is invoice #0007 for $330.00 for fence repair."))
+        XCTAssertTrue(note.contains("Attached is invoice 0007 for $330.00 for the work and service on the property at 12 Oak St, Springfield."))
         XCTAssertTrue(note.contains("Due within 30 days."))
         XCTAssertTrue(note.contains("Joe Smith"))
         XCTAssertEqual(doc.pdfFilename, "Invoice-0007.pdf")
@@ -612,6 +595,7 @@ final class AccountingExportTests: XCTestCase {
         XCTAssertTrue(text.contains("Video 1: https://drive.google.com/file/d/abc/view"))
         XCTAssertTrue(InvoiceRenderer.coverNoteHTML(doc, photosAttached: 2, mediaLinks: links)
             .contains("<a href=\"https://drive.google.com/file/d/abc/view\">Video 1</a>"))
+        XCTAssertTrue(text.contains("for the work and service on the property."))
     }
 }
 

@@ -7,13 +7,13 @@ struct HomeView: View {
     @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
     @Query private var properties: [ClientProperty]
     @State private var showRecorder = false
-    @State private var path: [Job] = []
+    @State private var navigator = Navigator()
     @State private var permissionMessage: String?
     @State private var deletingJob: Job?
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack(path: $navigator.path) {
             // A List (not a ScrollView) so the recent-job cards can be swiped to delete.
             List {
                 Group {
@@ -43,9 +43,7 @@ struct HomeView: View {
                                         .tint(.red)
                                 }
                         }
-                        NavigationLink {
-                            JobsListView()
-                        } label: {
+                        Button { navigator.open(.allJobs) } label: {
                             Label("See all jobs", systemImage: "list.bullet").actionLabel()
                         }
                         .buttonStyle(.glass)
@@ -67,10 +65,10 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Jobs")
-            .navigationDestination(for: Job.self) { JobDetailView(job: $0) }
+            .routeDestinations()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink { SettingsView() } label: {
+                    Button { navigator.open(.settings) } label: {
                         Image(systemName: "gearshape").accessibilityLabel("Settings")
                     }
                 }
@@ -78,10 +76,11 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $showRecorder) {
                 RecordingView(existingJob: nil) { job in
                     showRecorder = false
-                    if let job, !job.isGone { path = [job] }
+                    if let job, !job.isGone { navigator.path = [.job(job)] }
                 }
             }
         }
+        .environment(navigator)
     }
 
     private func startRecording() async {
@@ -131,10 +130,11 @@ struct RecordButton: View {
 /// A job card that opens the job, without the list's arrow beside it.
 struct JobCardLink: View {
     let job: Job
+    @Environment(Navigator.self) private var navigator: Navigator?
 
     var body: some View {
-        JobCard(job: job)
-            .background(NavigationLink(value: job) { EmptyView() }.opacity(0))
+        Button { navigator?.open(.job(job)) } label: { JobCard(job: job) }
+            .buttonStyle(.plain)
     }
 }
 

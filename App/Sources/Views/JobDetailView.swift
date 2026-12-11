@@ -8,6 +8,7 @@ struct JobDetailView: View {
     @Environment(JobProcessor.self) private var processor
     @Environment(GmailClient.self) private var gmail
     @Environment(\.dismiss) private var dismiss
+    @Environment(Navigator.self) private var navigator: Navigator?
 
     @State private var showRecorder = false
     @State private var deletingItem: LineItem?
@@ -19,9 +20,6 @@ struct JobDetailView: View {
     @State private var editingClient = false
     @State private var pickingClient = false
     @State private var pickingProperty = false
-    @State private var showMonthly = false
-    @State private var showMerge = false
-    @State private var showInvoice = false
     @State private var confirmDelete = false
     @State private var updatingDraft = false
     @State private var draftMessage: String?
@@ -62,7 +60,6 @@ struct JobDetailView: View {
             Menu {
                 // Emails can't be said reliably, so typing them stays possible, out of Dad's way.
                 Button { editingClient = true } label: { Label("Edit client details", systemImage: "person.text.rectangle") }
-                Button { showMerge = true } label: { Label("Combine with another job", systemImage: "arrow.triangle.merge") }
                 if job.client?.properties.isEmpty == false {
                     Button { pickingProperty = true } label: { Label("Change property", systemImage: "building.2") }
                 }
@@ -87,10 +84,6 @@ struct JobDetailView: View {
         // A system pop-up, so it stays tidy with large text. Cancel undoes an accidental tap.
         .sheet(isPresented: $pickingClient) { ClientPickerView(job: job) }
         .sheet(isPresented: $pickingProperty) { PropertyPickerView(job: job) }
-        .navigationDestination(isPresented: $showMonthly) {
-            if let property = job.property { MonthlyInvoiceView(property: property, month: monthlyMonth) }
-        }
-        .sheet(isPresented: $showMerge) { MergePickerView(target: job) }
         .confirmationDialog(
             "Put it in Gmail anyway?",
             isPresented: Binding(get: { draftWarnings != nil }, set: { if !$0 { draftWarnings = nil } }),
@@ -118,7 +111,6 @@ struct JobDetailView: View {
                 emailChoices = nil
             }
         }
-        .navigationDestination(isPresented: $showInvoice) { InvoicePreviewView(job: job) }
         .fullScreenCover(isPresented: $showRecorder) {
             RecordingView(existingJob: job) { _ in showRecorder = false }
         }
@@ -241,7 +233,9 @@ extension JobDetailView {
                 if job.goesOnMonthlyInvoice {
                     // Extra work at a monthly property is billed with that month's invoice.
                     ActionButton(title: "On the \(MonthlyBilling.monthName(monthlyMonth)) invoice",
-                                 systemImage: "calendar", kind: .primary) { showMonthly = true }
+                                 systemImage: "calendar", kind: .primary) {
+                        if let property = job.property { navigator?.open(.monthlyInvoice(property, monthlyMonth)) }
+                    }
                     Text(monthlyInvoiceNote)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -253,7 +247,7 @@ extension JobDetailView {
                     }
                     .disabled(job.items.isEmpty || updatingDraft)
 
-                    Button("See the invoice first") { showInvoice = true }
+                    Button("See the invoice first") { navigator?.open(.invoicePreview(job)) }
                         .font(.body.weight(.semibold))
                         .buttonStyle(.borderless)
                         .padding(.top, 2)

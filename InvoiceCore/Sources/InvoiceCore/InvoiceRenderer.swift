@@ -129,9 +129,14 @@ public enum InvoiceRenderer {
         let firstName = doc.clientName.split(separator: " ").first.map(String.init) ?? ""
         lines.append(firstName.isEmpty ? "Hello," : "Hello \(firstName),")
         lines.append("")
-        var main = "Attached is invoice #\(doc.formattedNumber) for \(Money.format(cents: doc.totalCents))"
-        if let title = doc.jobTitle, !title.isEmpty { main += " for \(title.prefix(1).lowercased() + title.dropFirst())" }
-        lines.append(main + ".")
+        // Brian's wording: "Attached is invoice 0007 for $330.00 for the work and service on the property at 12 Oak St."
+        let address = (doc.jobAddress ?? "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+        lines.append("Attached is invoice \(doc.formattedNumber) for \(Money.format(cents: doc.totalCents))"
+                     + " for the work and service on the property" + (address.isEmpty ? "." : " at \(address)."))
         if photosAttached > 0 {
             lines.append("")
             lines.append(photosAttached == 1 ? "A photo of the work is attached." : "Photos of the work are attached.")

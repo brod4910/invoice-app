@@ -84,9 +84,7 @@ struct SettingsView: View {
                 } label: {
                     Label("Clients & properties", systemImage: "building.2")
                 }
-                NavigationLink {
-                    MonthlyInvoicesView()
-                } label: {
+                NavigationLink(value: Route.monthlyInvoices) {
                     Label("Monthly invoices", systemImage: "calendar")
                 }
             } header: {

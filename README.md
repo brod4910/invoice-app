@@ -9,7 +9,7 @@ An iPhone app for a self-employed tradesperson who isn't comfortable with techno
 | Record the job | iPhone | `App/Sources/Services/AudioRecorder.swift` |
 | Speech to text | iPhone, on-device (iOS 26 SpeechAnalyzer, falls back to SFSpeechRecognizer) | `Transcriber.swift` |
 | Pull out client, items and prices | iPhone, with Apple's free on-device model (Foundation Models). Optional fallback: a Cloudflare Worker calling Claude | `OnDeviceExtractor.swift`, `proxy/` |
-| Review, edit, add more, combine jobs | iPhone (SwiftData) | `App/Sources/Views/` |
+| Review, edit, add more to jobs | iPhone (SwiftData) | `App/Sources/Views/` |
 | Invoice email | iPhone makes a PDF invoice and a short cover note; Gmail API creates a draft with the PDF attached | `InvoiceCore/`, `GmailClient.swift`, `GoogleAuth.swift` |
 
 With Apple's on-device model, nothing leaves the phone except the finished invoice, which goes to Gmail. On-device AI needs an iPhone with Apple Intelligence (iPhone 15 Pro or newer) with it turned on in Settings. The Simulator uses your Mac's Apple Intelligence. If the phone has no signal, recordings are kept and processed when the app is next opened.
@@ -19,7 +19,7 @@ Prices are only ever what was said out loud. An item with no spoken price shows 
 ## Layout
 
 - `App/` – the SwiftUI app
-- `InvoiceCore/` – a plain Swift package with the logic that doesn't need a phone: money, invoice layout, the email (MIME) format with the PDF attachment, client name matching, duplicate job detection. It has unit tests.
+- `InvoiceCore/` – a plain Swift package with the logic that doesn't need a phone: money, invoice layout, the email (MIME) format with the PDF attachment, client name matching. It has unit tests.
 - `proxy/` – optional. A small Cloudflare Worker that calls Claude, for phones without Apple Intelligence. It holds the Anthropic API key so it never ships inside the app
 - `project.yml` – the Xcode project, generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen). The app has no third-party dependencies; Google sign-in uses Apple's built-in web sign-in sheet.
 
@@ -79,7 +79,6 @@ Open **Settings** (gear icon, top right) and fill in the business name, phone, p
   - **Built-in client list:** put the list at `Config/monthly-clients.json` (gitignored; it holds client names, emails and prices) and build. The app loads it by itself on first launch, and again whenever a new build carries a changed file. On a reload, anything changed in the app since (an email, a property name, a property's monthly charges) is kept, and properties deleted in the app stay deleted. Builds work without the file.
   - **Load from a file** (Clients & properties) reads a `.json` file of clients, properties, units and monthly charges, made from the old spreadsheets. Matching clients and properties are updated, not doubled; monthly charges in the file replace the property's. Format: `{"clients":[{"name":"…","email":"…","properties":[{"name":"…","address":"…","units":["1","2B"],"monthly":[{"description":"…","unit":"2B","price_cents":8000}]}]}]}`
 - **Fix anything:** tap an item to change it, or tap the client name.
-- **Two jobs that should be one:** the jobs list suggests combining jobs for the same client on the same day, or use **⋯ → Combine with another job**.
 - **Send the invoice:** **Make invoice → Put in Gmail drafts**, then open Gmail, check it, and press Send.
 - **Accounting:** Settings → **Export for accounting**. Pick a date range and share two CSV files (one row per invoice, one row per item) that open in Excel, Numbers or Google Sheets and import into most accounting software.
 - **Changed something after drafting?** The job shows **This job changed after the Gmail draft was made** with an **Update Gmail draft** button, which overwrites the same draft (same invoice number). If the draft was already sent or deleted in Gmail, a new one is made and the app says so.

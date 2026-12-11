@@ -5,13 +5,12 @@ import SwiftUI
 /// On the first screen once a month is over: "3 monthly invoices to check".
 struct MonthlyDueCard: View {
     let due: [MonthlyInvoiceBuilder.Due]
+    @Environment(Navigator.self) private var navigator: Navigator?
 
     var body: some View {
         let updates = due.filter(\.needsUpdate).count
         let new = due.count - updates
-        NavigationLink {
-            MonthlyInvoicesView()
-        } label: {
+        Button { navigator?.open(.monthlyInvoices) } label: {
             HStack(spacing: 14) {
                 Image(systemName: "calendar.badge.exclamationmark").font(.system(size: 36))
                 VStack(alignment: .leading, spacing: 4) {
@@ -52,9 +51,7 @@ struct MonthlyInvoicesView: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(due) { item in
-                    NavigationLink {
-                        MonthlyInvoiceView(property: item.property, month: item.month)
-                    } label: {
+                    NavigationLink(value: Route.monthlyInvoice(item.property, item.month)) {
                         MonthlyRow(property: item.property, month: item.month,
                                    status: item.needsUpdate ? "Changed since it went to Gmail" : "Ready to check",
                                    statusColor: item.needsUpdate ? .orange : .blue)
@@ -67,9 +64,7 @@ struct MonthlyInvoicesView: View {
                 Section {
                     ForEach(done.prefix(30)) { invoice in
                         if let property = invoice.property {
-                            NavigationLink {
-                                MonthlyInvoiceView(property: property, month: invoice.month)
-                            } label: {
+                            NavigationLink(value: Route.monthlyInvoice(property, invoice.month)) {
                                 MonthlyRow(property: property, month: invoice.month,
                                            status: "Invoice #\(String(format: "%04d", invoice.number)) in Gmail",
                                            statusColor: .green)
