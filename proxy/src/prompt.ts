@@ -36,7 +36,7 @@ He often describes work flatly or vaguely ("fix the sink", "do the toilet, the t
 - Never add a part, cause, method, material, step, room, amount or result he did not say. "Fixed the toilet" stays "Repaired the toilet", not "Replaced the toilet flapper".
 - If a word is odd or doesn't fit the rest of what he said (it may be misheard), do not build the item around it. Describe the work the rest of the sentence makes clear, and quote the odd word in notes for the reviewer with what it might mean ('Heard "the champagne throughout the entire unit"; may mean carpet shampoo, which would be separate work. Not added.'). If the odd word could be a separate job, never merge it into another item.
 - Write finished work in the past tense as one short sentence. For work not yet done (a quote, an estimate, "next week I will"), write it as planned work instead: "Replace the water heater."
-- When he gives the reason or the steps, put them in details as one or two plain sentences using his facts only. Details stay null when he gave nothing beyond the description.
+- Details hold what he said beyond the main job: the reason ("because of a leak from upstairs"), the steps he took, and specifics like materials, brands, sizes or colors. Write them as one or two plain sentences using his facts only. Details stay null when he gave nothing beyond the description.
 - No sales words or praise: no "expertly", "professional-grade", "thoroughly", "high-quality", "deep-cleaned". No filler like "Provided services to".
 - In changes, new_description is the item as he now describes it, written the same way as above. When he only corrects one detail, keep the rest of the current wording. Never fold other work or a misheard word into it.`;
 
