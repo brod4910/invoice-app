@@ -155,10 +155,9 @@ struct MonthlyInvoiceView: View {
                         .multilineTextAlignment(.center)
                 } else {
                     if let invoice, invoice.isWaitingToSend {
-                        Text("It's in your Gmail drafts. It has not been sent yet.")
+                        Text("It's in Gmail drafts. It has not been sent yet.")
                             .font(.title3)
                             .multilineTextAlignment(.center)
-                        OpenGmailButton()
                     }
                     Button { Task { await draft() } } label: {
                         if working {

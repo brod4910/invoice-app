@@ -6,8 +6,6 @@ import SwiftUI
 struct HomeView: View {
     @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
     @Query private var properties: [ClientProperty]
-    @Query private var invoices: [Invoice]
-    @Query private var monthlyInvoices: [MonthlyInvoice]
     @Environment(GmailClient.self) private var gmail
     @State private var showRecorder = false
     @State private var navigator = Navigator()
@@ -29,12 +27,6 @@ struct HomeView: View {
                     let due = MonthlyInvoiceBuilder.due(properties)
                     if !due.isEmpty {
                         MonthlyDueCard(due: due)
-                    }
-
-                    // Invoices sitting in Gmail drafts that haven't been sent yet.
-                    let waiting = WaitingInvoice.list(invoices: invoices, monthly: monthlyInvoices)
-                    if !waiting.isEmpty {
-                        WaitingToSendCard(waiting: waiting)
                     }
 
                     // Work requests found in Dad's email, to start a job from with one tap.

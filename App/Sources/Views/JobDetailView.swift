@@ -303,17 +303,14 @@ extension JobDetailView {
             }
         } else if let invoice = job.latestInvoice, invoice.isWaitingToSend, !InvoiceBuilder.draftIsOutOfDate(job) {
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: "envelope.badge.fill").foregroundStyle(.blue)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Invoice #\(String(format: "%04d", invoice.number)) is waiting in Gmail drafts").font(.title3.bold())
-                            Text("It has not been sent yet. Open Gmail, check it, and press Send.")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                        }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: "envelope.badge.fill").foregroundStyle(.blue)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Invoice #\(String(format: "%04d", invoice.number)) is in Gmail drafts").font(.title3.bold())
+                        Text("It has not been sent yet.")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
                     }
-                    OpenGmailButton()
                 }
                 .padding(.vertical, 4)
             }
