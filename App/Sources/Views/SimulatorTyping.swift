@@ -67,10 +67,19 @@ private struct SimulatorTypingSheet: View {
                         Button("Add a job whose invoice was sent") {
                             finish(SimulatorFinishedJobs.sent(in: context))
                         }
+                        Button("Address found on the map") {
+                            finish(SimulatorAddressJobs.make(.found, in: context))
+                        }
+                        Button("Address that could be several places") {
+                            finish(SimulatorAddressJobs.make(.several, in: context))
+                        }
+                        Button("Address not found on the map") {
+                            finish(SimulatorAddressJobs.make(.notFound, in: context))
+                        }
                     } header: {
                         Text("Finished sample jobs")
                     } footer: {
-                        Text("Filled in straight away (client, place, priced items, words and notes), without Claude.")
+                        Text("Filled in straight away (client, place, priced items, words and notes), without Claude or Apple Maps. The address ones show what a job looks like after the map check.")
                     }
                 }
                 Section("Samples to type") {
@@ -188,6 +197,71 @@ private enum SimulatorFinishedJobs {
     }
 }
 
+/// A new customer at an address that isn't in the client list, as it looks after the Apple Maps
+/// check: found (full address filled in), several places (orange "Which address is it?"), or
+/// not found (orange "Address not found on the map").
+@MainActor
+private enum SimulatorAddressJobs {
+    enum Kind { case found, several, notFound }
+
+    static func make(_ kind: Kind, in context: ModelContext) -> Job {
+        let said: String, heard: String, address: String, choices: [String], note: String
+        switch kind {
+        case .found:
+            said = "4521 sepulvida boulevard in Culver City"
+            heard = "4521 Sepulveda Blvd, Culver City, CA"
+            address = "4521 Sepulveda Blvd, Culver City, CA 90230"
+            choices = []
+            note = "Heard \"sepulvida\", read as Sepulveda. Address \"\(heard)\" found on Apple Maps as \(address)."
+        case .several:
+            said = "1200 main street"
+            heard = "1200 Main St"
+            address = heard
+            choices = ["1200 Main St, Santa Monica, CA 90401", "1200 S Main St, Los Angeles, CA 90015",
+                       "1200 Main St, El Segundo, CA 90245"]
+            note = "Address \"\(heard)\" could be more than one place on Apple Maps: \(choices.joined(separator: "; ")). Check which one."
+        case .notFound:
+            said = "88 cherry wood lane"
+            heard = "88 Cherrywood Ln"
+            address = heard
+            choices = []
+            note = "Address \"\(heard)\" wasn't found on Apple Maps. Check it against the recording."
+        }
+
+        let name = "Mrs. Gonzalez (sample)"
+        let client = (try? context.fetch(FetchDescriptor<Client>(predicate: #Predicate { $0.name == name })))?.first ?? {
+            let made = Client(name: name, email: "gonzalez@example.com")
+            context.insert(made)
+            return made
+        }()
+
+        let job = Job()
+        context.insert(job)
+        job.client = client
+        job.title = "Garbage disposal"
+        job.address = address
+        job.addressNeedsCheck = kind != .found
+        job.addressChoices = choices
+        job.status = .draft
+
+        let recording = Recording(fileName: "sample-\(UUID().uuidString).m4a", duration: 20)
+        recording.transcript = "OK this is a new lady, Mrs. Gonzalez, on \(said). I change the garbage disposal " +
+            "under the kitchen sink, two hundred fifty dollars."
+        recording.state = .done
+        recording.notes = note
+        context.insert(recording)
+        recording.job = job
+        job.notes = note
+
+        let line = LineItem(description: "Replaced the garbage disposal under the kitchen sink.", details: "",
+                            unitPriceCents: 25_000, sortIndex: 0, sourceRecordingID: recording.id)
+        context.insert(line)
+        line.job = job
+        try? context.save()
+        return job
+    }
+}
+
 /// Made-up jobs said the way Dad talks: fillers, restarts, a misheard street, an item with no price.
 private enum SimulatorSamples {
     struct Sample { let title: String; let text: String }
@@ -202,6 +276,21 @@ private enum SimulatorSamples {
             five dollars. Then uh the bathroom, the toilet, I change the flapper and the uh the fill \
             valve, sixty five. And also I, you know, I check the smoke detector in the hallway, I put \
             new battery. Um yeah, that's it I think.
+            """
+        ),
+        Sample(
+            title: "New customer, misheard street not in the list",
+            text: """
+            Uh OK this is a new lady, um, Mrs. Gonzalez, she is on forty five twenty one uh sepulvida \
+            boulevard in uh Culver City. I change the garbage disposal, the one under the kitchen sink, \
+            two hundred fifty dollars.
+            """
+        ),
+        Sample(
+            title: "New customer, address with no city (several places)",
+            text: """
+            This one is uh Mister Kim, new customer, twelve hundred main street. Um I fix the, the \
+            fence in the back, the post was falling, I put new post and concrete, three hundred.
             """
         ),
         Sample(
