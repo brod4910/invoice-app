@@ -144,9 +144,9 @@ final class JobProcessor {
             // A correction overwrites the client, address and title instead of only filling blanks.
             let overwrite = rewritingItems || replaced != nil
 
-            // An answer to "Who is the client?" or "What's the address?": no AI needed.
+            // An answer to "Who is the client?" or "What's the address?".
             if let kind = recording.guidedKind {
-                applyGuidedAnswer(kind, recording: recording, job: job)
+                await applyGuidedAnswer(kind, recording: recording, job: job)
                 finishReplacing(replaced, with: recording)
                 recording.state = .done
                 recording.lastError = ""
@@ -194,20 +194,37 @@ final class JobProcessor {
     }
 
     /// The answer replaces the job's client or address: it was asked for that one thing.
-    private func applyGuidedAnswer(_ kind: GuidedAnswer.Kind, recording: Recording, job: Job) {
+    /// Claude reads it against the known clients and properties, so a misheard name
+    /// ("930 Dohini") becomes the known one ("930 Doheny Dr"). Without signal, the words as
+    /// heard are used and can be fixed later.
+    private func applyGuidedAnswer(_ kind: GuidedAnswer.Kind, recording: Recording, job: Job) async {
         let prefix = kind.label + ": "
         let said = recording.transcript.hasPrefix(prefix) ? String(recording.transcript.dropFirst(prefix.count)) : recording.transcript
         guard let value = GuidedAnswer.value(kind, from: said) else { return }
         // Written with its label so the job record and later write-ups read clearly.
+        // The transcript keeps the words as heard; the job gets the matched name.
         recording.transcript = prefix + value
+        let catalog = propertyCatalog()
+        let matched = try? await ExtractionClient.extract(ExtractionRequest(
+            transcript: recording.transcript,
+            knownClients: knownClientNames(),
+            knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
+        ))
+        if let notes = matched?.notes, !notes.isEmpty {
+            job.notes = job.notes.isEmpty ? notes : job.notes + "\n" + notes
+        }
         switch kind {
         case .client:
-            apply(ExtractionResult(clientName: value), to: job, from: recording, overwrite: true)
+            let name = matched?.clientName?.trimmingCharacters(in: .whitespaces)
+            apply(ExtractionResult(clientName: name?.isEmpty == false ? name : value), to: job, from: recording, overwrite: true)
         case .address:
-            forgetProperty(of: job, unlessAt: value)
-            job.address = value
+            let picked = PropertyCatalog.entry(forCode: matched?.property, in: catalog.map({ $0.entry }))
+            let heard = matched?.jobAddress?.trimmingCharacters(in: .whitespaces)
+            let address = picked?.address ?? (heard?.isEmpty == false ? heard! : value)
+            forgetProperty(of: job, unlessAt: address)
+            job.address = address
             // The address can settle which past client this is, or help find their email.
-            apply(ExtractionResult(), to: job, from: recording)
+            apply(ExtractionResult(property: matched?.property), to: job, from: recording, catalog: catalog)
         }
     }
 
@@ -303,6 +320,8 @@ final class JobProcessor {
            let picked = catalog.first(where: { $0.entry.id == entry.id })?.property,
            job.client == nil || job.client?.id == picked.client?.id {
             place(job, at: picked)
+            // Claude matched the place: use its address as listed, not the words as heard.
+            if result.jobAddress != nil || job.address.isEmpty { job.address = picked.address }
         }
         if job.client == nil && !clientSettled { resolveClient(for: job, spokenName: result.clientName) }
         if job.property == nil { resolveProperty(for: job) }
@@ -360,7 +379,7 @@ final class JobProcessor {
     private func propertyCatalog() -> [(property: ClientProperty, entry: PropertyEntry)] {
         let all = (try? context.fetch(FetchDescriptor<ClientProperty>())) ?? []
         return all
-            .filter { !$0.address.isEmpty || !$0.name.isEmpty }
+            .filter { !$0.isGone && (!$0.address.isEmpty || !$0.name.isEmpty) }
             .sorted { ($0.client?.name ?? "", $0.displayName) < ($1.client?.name ?? "", $1.displayName) }
             .map { property in
                 (property: property,

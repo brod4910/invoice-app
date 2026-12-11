@@ -250,6 +250,15 @@ final class SpokenFieldsTests: XCTestCase {
         XCTAssertEqual(out.clientName, "Mary Johnson")
         XCTAssertEqual(out.jobAddress, "12 Oak St")
     }
+
+    func testClaudesMatchedNamesKeptOverLabelledWords() {
+        let model = ExtractionResult(clientName: "Belwood Properties, LLC", jobAddress: "930 Doheny Dr, Los Angeles, CA")
+        let out = SpokenFields(client: "Bell Wood", address: "930 Dohini Drive").apply(to: model, keepModelNames: true)
+        XCTAssertEqual(out.clientName, "Belwood Properties, LLC")
+        XCTAssertEqual(out.jobAddress, "930 Doheny Dr, Los Angeles, CA")
+        let blank = SpokenFields(address: "930 Dohini Drive").apply(to: ExtractionResult(), keepModelNames: true)
+        XCTAssertEqual(blank.jobAddress, "930 Dohini Drive")
+    }
 }
 
 final class ClientResolverTests: XCTestCase {
@@ -546,6 +555,16 @@ final class AccountingExportTests: XCTestCase {
         let raw = ExtractionResult(items: [ExtractedItem(description: "Drywall repair", unitPriceCents: 20_000)])
         XCTAssertEqual(ExtractionGrounding.ground(raw, transcript: "fixed the hole in the wall 200", checkItemWords: false).items.count, 1)
         XCTAssertEqual(ExtractionGrounding.ground(raw, transcript: "fixed the hole in the wall 200").items.count, 0)
+    }
+
+    func testServerSoundMatchedNamesKept() {
+        let raw = ExtractionResult(clientName: "Belwood Properties", jobAddress: "Doheny Dr, Los Angeles")
+        let said = "bell wood at dohini drive fixed the sink"
+        let server = ExtractionGrounding.ground(raw, transcript: said, checkItemWords: false, checkNames: false)
+        XCTAssertEqual(server.clientName, "Belwood Properties")
+        XCTAssertEqual(server.jobAddress, "Doheny Dr, Los Angeles")
+        let onDevice = ExtractionGrounding.ground(raw, transcript: said)
+        XCTAssertNil(onDevice.clientName)
     }
 
     // MARK: Job record

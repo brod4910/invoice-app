@@ -7,7 +7,11 @@ public enum ExtractionGrounding {
     /// `checkItemWords` drops items none of whose words were said. That catches the small
     /// on-device model inventing work, but a stronger model that rewords what was said
     /// ("fixed the wall" -> "Drywall repair") would lose real work, so it's off for the server.
-    public static func ground(_ result: ExtractionResult, transcript: String, checkItemWords: Bool = true) -> ExtractionResult {
+    /// `checkNames` drops a client name or address none of whose words were said. It's off for
+    /// the server too: Claude reads misheard names as known ones by sound ("Dohini" is Doheny),
+    /// so the right spelling often shares no word with the transcript.
+    public static func ground(_ result: ExtractionResult, transcript: String, checkItemWords: Bool = true,
+                              checkNames: Bool = true) -> ExtractionResult {
         let words = Set(tokens(transcript))
         let numbers = spokenNumbers(transcript)
         var out = result
@@ -25,12 +29,13 @@ public enum ExtractionGrounding {
             return kept
         }
 
-        out.clientName = result.clientName.flatMap { name in
-            tokens(name).contains(where: { words.contains($0) }) ? name : nil
-        }
         out.clientEmail = result.clientEmail.flatMap { email in
             let local = email.split(separator: "@").first.map(String.init) ?? ""
             return tokens(local).contains(where: { words.contains($0) }) ? email : nil
+        }
+        guard checkNames else { return out }
+        out.clientName = result.clientName.flatMap { name in
+            tokens(name).contains(where: { words.contains($0) }) ? name : nil
         }
         out.jobAddress = result.jobAddress.flatMap { address in
             tokens(address).contains(where: { isSaid($0, in: words) }) ? address : nil

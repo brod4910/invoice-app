@@ -17,11 +17,15 @@ enum ExtractionClient {
             throw ExtractionError.unavailable(OnDeviceExtractor.unavailableReason ?? "Apple's on-device AI isn't available.")
         }
         // Drop anything the model made up: items, prices and names must come from what was said.
-        var grounded = ExtractionGrounding.ground(raw, transcript: request.transcript, checkItemWords: onDevice)
+        // Claude's names are kept even when they share no word with what was heard: it matches
+        // misheard names to known clients and properties by sound.
+        var grounded = ExtractionGrounding.ground(raw, transcript: request.transcript,
+                                                  checkItemWords: onDevice, checkNames: onDevice)
         grounded = ExtractionGrounding.groundChanges(grounded, transcript: request.transcript, existing: existing)
         grounded = ExtractionGrounding.combineSharedPrice(grounded, transcript: request.transcript)
-        // Fields Dad labels out loud ("Client …", "Address …") always win.
-        return SpokenFields.parse(request.transcript).apply(to: grounded)
+        // Fields Dad labels out loud ("Client …", "Address …") win over the small on-device model;
+        // with Claude they only fill blanks, so its corrected spelling isn't undone.
+        return SpokenFields.parse(request.transcript).apply(to: grounded, keepModelNames: !onDevice)
     }
 
     static func extractWithServer(_ request: ExtractionRequest) async throws -> ExtractionResult {

@@ -56,11 +56,14 @@ public struct SpokenFields: Equatable, Sendable {
         return fields
     }
 
-    /// Fills the result with labelled fields. What was explicitly labelled wins over the AI's guess.
-    public func apply(to result: ExtractionResult) -> ExtractionResult {
+    /// Fills the result with labelled fields. What was explicitly labelled wins over the AI's guess,
+    /// unless `keepModelNames`: Claude has already read the labelled client and address and
+    /// corrected misheard names to known ones, so its spelling stays and the words as heard only
+    /// fill a blank.
+    public func apply(to result: ExtractionResult, keepModelNames: Bool = false) -> ExtractionResult {
         var out = result
-        if let client { out.clientName = client }
-        if let address { out.jobAddress = address }
+        if let client, !keepModelNames || (out.clientName ?? "").isEmpty { out.clientName = client }
+        if let address, !keepModelNames || (out.jobAddress ?? "").isEmpty { out.jobAddress = address }
         if let email { out.clientEmail = email }
         if let phone { out.clientPhone = phone }
         return out
