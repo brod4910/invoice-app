@@ -18,7 +18,7 @@ public enum GuidedAnswer {
                         "customer name", "customer is", "customer", "the name is", "name is", "name",
                         "it's for", "it is for", "this is for", "for"]
             case .address:
-                return ["the address is", "address is", "the address", "address", "it's at", "it is at",
+                return GuidedAnswer.correctionPhrases + ["the address is", "address is", "the address", "address", "it's at", "it is at",
                         "the job is at", "job is at", "located at", "at"]
             }
         }
@@ -38,5 +38,33 @@ public enum GuidedAnswer {
         case .client: return SpokenFields.capitalizeWords(SpokenFields.limitWords(text, 8))
         case .address: return SpokenFields.limitWords(text, 15)
         }
+    }
+
+    private static let correctionPhrases = ["change the address to", "change address to", "the correct address is",
+                                            "the address is actually", "the address should be"]
+
+    /// In a general job recording only an explicit correction can replace a saved address.
+    public static func requestedAddressChange(in text: String) -> String? {
+        guard correctionPhrases.contains(where: { text.lowercased().hasPrefix($0 + " ") }),
+              let answer = value(.address, from: text) else { return nil }
+        // Leave any following work or prices for normal item extraction.
+        let first = answer.components(separatedBy: ". ").first ?? answer
+        guard first.range(of: #"(?i)\b(and|also|dollars?|charged?|costs?)\b|\$"#, options: .regularExpression) == nil else { return nil }
+        return first
+    }
+
+    /// Keep the rest of the address when only the house number or unit was repeated.
+    public static func correctedAddress(_ answer: String, previous: String) -> String {
+        if answer.allSatisfy(\.isNumber), !answer.isEmpty,
+           let number = previous.range(of: #"^\d+\b"#, options: .regularExpression) {
+            return previous.replacingCharacters(in: number, with: answer)
+        }
+        if !previous.isEmpty, AddressConfirming.unit(in: answer) == answer {
+            if let old = AddressConfirming.unit(in: previous) {
+                return previous.replacingOccurrences(of: old, with: answer)
+            }
+            return AddressConfirming.keepingUnit(of: answer, in: previous)
+        }
+        return answer
     }
 }

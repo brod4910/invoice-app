@@ -66,6 +66,8 @@ struct EmailLeadsSection: View {
     let onStarted: (Job) -> Void
     @Environment(JobProcessor.self) private var processor
     @Environment(\.modelContext) private var context
+    @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
+    @State private var matchingLead: EmailLead?
     @State private var starting: String?
     @State private var askingAbout: EmailLead?
     private var emailJobs = EmailJobs.shared
@@ -78,14 +80,32 @@ struct EmailLeadsSection: View {
         if !emailJobs.leads.isEmpty {
             Text("New jobs from email").font(.title2.bold())
                 .padding(.top, 16)
-            ForEach(emailJobs.leads.prefix(5)) { lead in
-                EmailLeadCard(lead: lead, busy: starting == lead.id,
-                              onStart: { start(lead) },
-                              onNotAJob: { askingAbout = lead })
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button { emailJobs.dismiss(lead) } label: { Label("Not a job", systemImage: "xmark") }
-                            .tint(.gray)
+            ForEach(emailJobs.state.conversations.prefix(5)) { group in
+                if group.others.isEmpty {
+                    card(group.newest)
+                } else {
+                    DisclosureGroup {
+                        card(group.newest)
+                        ForEach(group.others) { card($0) }
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(group.newest.headline).font(.title3.bold())
+                            Text("\(group.others.count + 1) related emails · Tap to review")
+                                .foregroundStyle(.secondary)
+                        }
                     }
+                }
+            }
+            .confirmationDialog("Is this for an open job?",
+                                isPresented: Binding(get: { matchingLead != nil }, set: { if !$0 { matchingLead = nil } }),
+                                titleVisibility: .visible, presenting: matchingLead) { lead in
+                ForEach(matches(lead)) { job in
+                    Button("Add to \(job.displayTitle) · \(job.displayAddress) · \(job.jobDate.formatted(date: .abbreviated, time: .omitted))") {
+                        start(lead, existing: job)
+                    }
+                }
+                Button("Start a separate job") { start(lead) }
+                Button("Cancel", role: .cancel) {}
             }
             .confirmationDialog(
                 "Not a job?",
@@ -100,11 +120,36 @@ struct EmailLeadsSection: View {
         }
     }
 
-    private func start(_ lead: EmailLead) {
+    private func matches(_ lead: EmailLead) -> [Job] {
+        jobs.filter { job in
+            !InvoiceBuilder.isFinished(job) && job.status != .invoiced && !lead.declinedForJobs.contains(job.id)
+                && lead.fits(address: job.displayAddress, propertyID: job.property?.id)
+        }
+    }
+
+    private func card(_ lead: EmailLead) -> some View {
+        EmailLeadCard(lead: lead, busy: starting == lead.id,
+                      onStart: {
+                          if matches(lead).isEmpty { start(lead) } else { matchingLead = lead }
+                      },
+                      onNotAJob: { askingAbout = lead })
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                Button { emailJobs.dismiss(lead) } label: { Label("Not a job", systemImage: "xmark") }
+                    .tint(.gray)
+            }
+    }
+
+    private func start(_ lead: EmailLead, existing: Job? = nil) {
         guard starting == nil else { return }
         starting = lead.id
         Task {
-            let job = await emailJobs.startJob(from: lead, processor: processor, context: context)
+            let job: Job
+            if let existing {
+                job = existing
+                await emailJobs.use(lead, on: job, processor: processor, context: context)
+            } else {
+                job = await emailJobs.startJob(from: lead, processor: processor, context: context)
+            }
             starting = nil
             onStarted(job)
         }

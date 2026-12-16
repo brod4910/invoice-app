@@ -183,7 +183,13 @@ final class Recording {
 
     var fileURL: URL { AudioStorage.directory.appendingPathComponent(fileName) }
 
-    var guidedKind: GuidedAnswer.Kind? { GuidedAnswer.Kind(rawValue: guidedKindRaw) }
+    // Keep the intent across retries, even if the original job came from email.
+    var correctsAddress: Bool { guidedKindRaw == "addressCorrection" }
+    var requestedAddressChange: String? {
+        guard !isWritten, guidedKind == nil, fixesItemID == nil else { return nil }
+        return GuidedAnswer.requestedAddressChange(in: transcript)
+    }
+    var guidedKind: GuidedAnswer.Kind? { correctsAddress ? .address : GuidedAnswer.Kind(rawValue: guidedKindRaw) }
 
     /// Written text (an email or something shared), not something Dad said.
     var isWritten: Bool { !sourceEmailID.isEmpty }

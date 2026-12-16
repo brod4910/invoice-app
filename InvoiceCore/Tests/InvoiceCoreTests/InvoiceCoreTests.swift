@@ -96,7 +96,7 @@ final class InvoiceTests: XCTestCase {
         doc.business.paymentTerms = "Due within 30 days."
         doc.jobAddress = "12 Oak St\nSpringfield"
         let note = InvoiceRenderer.coverNoteText(doc)
-        XCTAssertTrue(note.hasPrefix("Hello Mary,")) // from mary@example.com
+        XCTAssertTrue(note.hasPrefix("Hi Mary,")) // from mary@example.com
         XCTAssertTrue(note.contains("Attached is invoice 0007 for $330.00 for the work and service on the property at 12 Oak St, Springfield."))
         XCTAssertTrue(note.contains("Due within 30 days."))
         XCTAssertTrue(note.contains("Joe Smith"))
@@ -672,10 +672,17 @@ final class JobRecordParsingTests: XCTestCase {
 }
 
 final class GreetingTests: XCTestCase {
+    func testFullClientGreeting() {
+        for contact in [nil, "Hyman", "Hyman, Earl", "Earl Hyman"] {
+            XCTAssertEqual(Greeting.line(contactName: contact, email: "hyman@example.com", clientName: "Earl Hyman"), "Hi Earl Hyman,")
+        }
+        XCTAssertEqual(Greeting.line(contactName: "Hyman, Earl", email: nil, clientName: "General Estate"), "Hi Earl Hyman,")
+    }
+
     func testPersonBehindTheEmail() {
         XCTAssertEqual(Greeting.name(contactName: nil, email: "Ryan@generalestate.com", clientName: "General Estate"), "Ryan")
         XCTAssertEqual(Greeting.name(contactName: nil, email: "ryan.lee@ge.com", clientName: "General Estate"), "Ryan")
-        XCTAssertEqual(Greeting.name(contactName: "Veronica Smith", email: "vs1@ge.com", clientName: "General Estate"), "Veronica")
+        XCTAssertEqual(Greeting.name(contactName: "Veronica Smith", email: "vs1@ge.com", clientName: "General Estate"), "Veronica Smith")
     }
 
     func testFallsBackToWholeClientName() {
@@ -720,5 +727,23 @@ final class UnpricedLineTests: XCTestCase {
         XCTAssertTrue(text.contains("- Clean floor\n") || text.hasSuffix("- Clean floor"))
         XCTAssertFalse(text.contains("Clean floor: 1 x $0.00"))
         XCTAssertFalse(InvoiceRenderer.html(doc).contains("$0.00"))
+    }
+}
+
+
+final class AddressCorrectionTests: XCTestCase {
+    func testExplicitAddressChangeInAdditionalWork() {
+        XCTAssertEqual(GuidedAnswer.requestedAddressChange(in: "Change the address to 125 Oak Street. Paint was $50."), "125 Oak Street")
+        XCTAssertNil(GuidedAnswer.requestedAddressChange(in: "I bought paint at 125 Oak Street."))
+        XCTAssertNil(GuidedAnswer.requestedAddressChange(in: "Change the address to 125 Oak and charge $50"))
+    }
+
+    func testSpokenCorrections() throws {
+        let previous = "123 Oak St Unit 2, Los Angeles"
+        let answer = try XCTUnwrap(GuidedAnswer.value(.address, from: "Change the address to 125 Oak Street."))
+        XCTAssertEqual(GuidedAnswer.correctedAddress(answer, previous: previous), "125 Oak Street")
+        XCTAssertEqual(GuidedAnswer.correctedAddress("125", previous: previous), "125 Oak St Unit 2, Los Angeles")
+        XCTAssertEqual(GuidedAnswer.correctedAddress("Unit 4B", previous: previous), "123 Oak St Unit 4B, Los Angeles")
+        XCTAssertEqual(GuidedAnswer.correctedAddress("Apt 3", previous: "123 Oak St, LA"), "123 Oak St Apt 3, LA")
     }
 }

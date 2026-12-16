@@ -311,9 +311,9 @@ struct RecordingView: View {
     private func stop() {
         guard let clip = recorder.stop() else { onFinish(job); return }
         // Ignore taps that produced almost nothing (under one second).
-        guard clip.duration >= 1 else {
+        guard clip.duration >= 1 || (fixKind == .address && clip.heardSound) else {
             try? FileManager.default.removeItem(at: AudioStorage.directory.appendingPathComponent(clip.fileName))
-            if job == nil { onFinish(nil) } else { phase = .saved }
+            if fixMode { phase = .nothingHeard } else if job == nil { onFinish(nil) } else { phase = .saved }
             return
         }
         // Silence (a pocket, a quiet room, the mic covered): don't make a recording or a job.
@@ -344,7 +344,7 @@ struct RecordingView: View {
         if let job {
             processor.add(fileName: fileName, duration: duration, to: job,
                           answering: kind ?? (fixMode ? fixKind : nil), replacing: fixing,
-                          fixingItem: fixMode ? fixItemID : nil)
+                          fixingItem: fixMode ? fixItemID : nil, correctsAddress: fixMode && fixKind == .address)
             fixMode = false
             fixing = nil
             fixItemID = nil

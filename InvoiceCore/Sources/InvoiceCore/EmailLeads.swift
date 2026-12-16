@@ -22,6 +22,7 @@ public struct EmailLead: Codable, Equatable, Identifiable, Sendable {
 
     /// The Gmail message id.
     public var id: String
+    public var threadID: String?
     public var fromName: String
     public var fromEmail: String
     public var date: Date
@@ -37,9 +38,10 @@ public struct EmailLead: Codable, Equatable, Identifiable, Sendable {
     public var declinedForJobs: [UUID] = []
 
     public init(id: String, fromName: String, fromEmail: String, date: Date, subject: String, body: String,
-                attachments: [Attachment] = [], clientName: String? = nil, propertyID: UUID? = nil,
+                attachments: [Attachment] = [], threadID: String? = nil, clientName: String? = nil, propertyID: UUID? = nil,
                 jobAddress: String? = nil, summary: String? = nil) {
         self.id = id
+        self.threadID = threadID
         self.fromName = fromName
         self.fromEmail = fromEmail
         self.date = date
@@ -67,6 +69,31 @@ public struct EmailLead: Codable, Equatable, Identifiable, Sendable {
         return "Email from \(from), \(dateText)\nSubject: \(subject)\n\n\(body)"
     }
 
+    /// Group conversations visually. A reply can describe a second repair, so keep it selectable.
+    func related(to other: EmailLead) -> Bool {
+        if let threadID, !threadID.isEmpty, threadID == other.threadID { return true }
+        guard !fromEmail.isEmpty, fromEmail.lowercased() == other.fromEmail.lowercased(),
+              let address = jobAddress, !address.isEmpty,
+              AddressMatching.normalize(address) == AddressMatching.normalize(other.jobAddress ?? ""),
+              abs(date.timeIntervalSince(other.date)) <= 7 * 86400 else { return false }
+        let title = conversationTitle
+        return !title.isEmpty && title == other.conversationTitle
+    }
+
+    private var conversationTitle: String {
+        subject.lowercased().replacingOccurrences(of: #"^(?:\s*(?:re|fw|fwd):\s*)+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Only collapse identical, unabridged resends without attachments.
+    func isCopy(of other: EmailLead) -> Bool {
+        !fromEmail.isEmpty && fromEmail.lowercased() == other.fromEmail.lowercased()
+            && !body.isEmpty && body == other.body && !body.hasSuffix("[…the rest of the email was cut]")
+            && subject == other.subject && attachments.isEmpty && other.attachments.isEmpty
+            && abs(date.timeIntervalSince(other.date)) <= 86400
+            && jobAddress == other.jobAddress && propertyID == other.propertyID
+    }
+
     /// True when this email is about the job at this place.
     public func fits(address: String, propertyID: UUID?) -> Bool {
         if let propertyID, self.propertyID == propertyID { return true }
@@ -89,6 +116,39 @@ public struct EmailLeadState: Codable, Equatable, Sendable {
 
     public init() {}
 
+    public struct Conversation: Identifiable, Sendable {
+        public let newest: EmailLead
+        public var others: [EmailLead] = []
+        public var id: String { newest.id }
+    }
+
+    public var conversations: [Conversation] {
+        var groups: [Conversation] = []
+        for lead in leads {
+            if let i = groups.firstIndex(where: { lead.related(to: $0.newest) }) {
+                groups[i].others.append(lead)
+            } else {
+                groups.append(Conversation(newest: lead))
+            }
+        }
+        return groups
+    }
+
+    /// Also clean up cached requests from versions that only checked Gmail message IDs.
+    public mutating func collapseCopies() {
+        var unique: [EmailLead] = []
+        for lead in leads {
+            if let i = unique.firstIndex(where: { lead.isCopy(of: $0) }) {
+                for job in lead.declinedForJobs where !unique[i].declinedForJobs.contains(job) {
+                    unique[i].declinedForJobs.append(job)
+                }
+            } else {
+                unique.append(lead)
+            }
+        }
+        leads = unique
+    }
+
     /// Adds newly found work requests. Ones already known, or from muted senders, are skipped.
     public mutating func add(_ found: [EmailLead], checked: [String]) {
         checkedIDs.formUnion(checked)
@@ -97,6 +157,7 @@ public struct EmailLeadState: Codable, Equatable, Sendable {
             leads.append(lead)
         }
         leads.sort { $0.date > $1.date }
+        collapseCopies()
     }
 
     /// Remembers emails from senders Dad doesn't know (yet).

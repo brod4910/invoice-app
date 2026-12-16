@@ -34,6 +34,7 @@ final class EmailJobs {
         if let data = try? Data(contentsOf: fileURL),
            let saved = try? JSONDecoder().decode(EmailLeadState.self, from: data) {
             state = saved
+            state.collapseCopies()
         }
     }
 
@@ -216,7 +217,7 @@ final class EmailJobs {
             date: millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date(),
             subject: payload.header("Subject") ?? "",
             body: MailText.clip(payload.text),
-            attachments: payload.attachments
+            attachments: payload.attachments, threadID: message.threadId
         )
     }
 
@@ -295,6 +296,7 @@ final class EmailJobs {
     private struct FullMessage: Decodable {
         let payload: GmailPart?
         let internalDate: String?
+        let threadId: String?
     }
 
     private struct AttachmentBody: Decodable {

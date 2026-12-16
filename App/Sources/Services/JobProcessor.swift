@@ -31,9 +31,9 @@ final class JobProcessor {
     /// `replacing` is set for "Fix by talking": the new clip takes the place of that recording.
     /// `fixingItem` is set when saying one item again: only that item changes.
     func add(fileName: String, duration: TimeInterval, to job: Job, answering kind: GuidedAnswer.Kind? = nil,
-             replacing old: Recording? = nil, fixingItem itemID: UUID? = nil) {
+             replacing old: Recording? = nil, fixingItem itemID: UUID? = nil, correctsAddress: Bool = false) {
         let recording = Recording(fileName: fileName, duration: duration)
-        recording.guidedKindRaw = (old?.guidedKind ?? kind)?.rawValue ?? ""
+        recording.guidedKindRaw = correctsAddress ? "addressCorrection" : ((old?.guidedKind ?? kind)?.rawValue ?? "")
         recording.replacesRecordingID = old?.id
         recording.fixesItemID = old?.fixesItemID ?? itemID
         context.insert(recording)
@@ -259,6 +259,7 @@ final class JobProcessor {
             // An answer to "Who is the client?" or "What's the address?".
             if let kind = recording.guidedKind {
                 await applyGuidedAnswer(kind, recording: recording, job: job)
+                guard recording.modelContext != nil, !recording.isDeleted else { return }
                 finishReplacing(replaced, with: recording)
                 recording.state = .done
                 recording.lastError = ""
@@ -295,6 +296,9 @@ final class JobProcessor {
             )
             let result = try await ExtractionClient.extract(request, existing: existing)
             let addressBefore = job.address
+            if let change = recording.requestedAddressChange {
+                setCorrectedAddress(change, on: job, from: recording)
+            }
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
             apply(result, to: job, from: recording, overwrite: overwrite, catalog: catalog)
@@ -360,6 +364,20 @@ final class JobProcessor {
         if allReached { UserDefaults.standard.set(true, forKey: doneKey) }
     }
 
+    private func setCorrectedAddress(_ value: String, on job: Job, from recording: Recording) {
+        guard !job.recordings.contains(where: { $0.recordedAt > recording.recordedAt && $0.state == .done
+            && ($0.correctsAddress || $0.requestedAddressChange != nil) }) else { return }
+        let address = GuidedAnswer.correctedAddress(value, previous: job.displayAddress)
+        forgetProperty(of: job, unlessAt: address)
+        job.address = address
+        job.addressNeedsCheck = false
+        job.addressChoices = []
+    }
+
+    private func hasAddressCorrection(_ job: Job) -> Bool {
+        job.recordings.contains { $0.state == .done && ($0.correctsAddress || $0.requestedAddressChange != nil) }
+    }
+
     /// The answer replaces the job's client or address: it was asked for that one thing.
     /// Claude reads it against the known clients and properties, so a misheard name
     /// ("930 Dohini") becomes the known one ("930 Doheny Dr"). Without signal, the words as
@@ -371,12 +389,20 @@ final class JobProcessor {
         // Written with its label so the job record and later write-ups read clearly.
         // The transcript keeps the words as heard; the job gets the matched name.
         recording.transcript = prefix + value
+        // An explicit correction wins over fuzzy property matches and Maps suggestions.
+        if recording.correctsAddress {
+            setCorrectedAddress(value, on: job, from: recording)
+            apply(ExtractionResult(), to: job, from: recording)
+            return
+        }
         let catalog = propertyCatalog()
         let matched = try? await ExtractionClient.extract(ExtractionRequest(
             transcript: recording.transcript,
             knownClients: knownClientNames(),
             knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
         ))
+        guard !job.isGone, recording.modelContext != nil, !recording.isDeleted else { return }
+        if kind == .address, hasAddressCorrection(job) { return }
         recording.notes = matched?.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch kind {
         case .client:
@@ -404,10 +430,11 @@ final class JobProcessor {
     /// the words stay and the job screen asks to check it. Either way a note says what happened;
     /// the transcript is never changed.
     private func confirmAddress(of job: Job, heard: String, readings: [String], recording: Recording) async {
-        guard job.property == nil, !heard.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard job.property == nil, recording.requestedAddressChange == nil, !hasAddressCorrection(job),
+              !heard.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         let (outcome, reached) = await AddressFinder.check([heard] + readings)
         // Changed by hand, or placed at a known property, while Maps was being asked.
-        guard !job.isGone, job.address == heard, job.property == nil else { return }
+        guard !job.isGone, job.address == heard, job.property == nil, !hasAddressCorrection(job) else { return }
         let note: String?
         switch outcome {
         case .confirmed(let full):
@@ -513,7 +540,8 @@ final class JobProcessor {
     /// one on the job. Otherwise they only fill in what's blank.
     private func apply(_ result: ExtractionResult, to job: Job, from recording: Recording, overwrite: Bool = false,
                        catalog: [(property: ClientProperty, entry: PropertyEntry)] = []) {
-        if let address = result.jobAddress, job.address.isEmpty || overwrite {
+        let protectedAddress = recording.requestedAddressChange != nil || hasAddressCorrection(job)
+        if let address = result.jobAddress, !protectedAddress, job.address.isEmpty || overwrite {
             if overwrite { forgetProperty(of: job, unlessAt: address) }
             if job.address != address {
                 job.addressNeedsCheck = false
@@ -529,7 +557,7 @@ final class JobProcessor {
             clientSettled = true
         }
         // A known property settles the client too, even when the name was unclear or not said.
-        if job.property == nil, let entry = PropertyCatalog.entry(forCode: result.property, in: catalog.map({ $0.entry })),
+        if !protectedAddress, job.property == nil, let entry = PropertyCatalog.entry(forCode: result.property, in: catalog.map({ $0.entry })),
            let picked = catalog.first(where: { $0.entry.id == entry.id })?.property,
            job.client == nil || job.client?.id == picked.client?.id {
             place(job, at: picked)

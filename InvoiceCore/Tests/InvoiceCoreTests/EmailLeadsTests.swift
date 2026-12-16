@@ -8,6 +8,38 @@ final class EmailLeadsTests: XCTestCase {
                   subject: "Leak", body: "Leak under the sink", propertyID: property, jobAddress: address)
     }
 
+    func testCopiesCollapseButRepliesAndPhotosRemainAvailable() throws {
+        var state = EmailLeadState()
+        var first = lead("a")
+        first.threadID = "thread"
+        var reply = lead("reply")
+        reply.threadID = "thread"
+        reply.body = "Also check the faucet"
+        var photo = lead("photo")
+        photo.attachments = [.init(id: "pic", fileName: "sink.jpg", mimeType: "image/jpeg", size: 30000)]
+        state.add([first, lead("copy"), reply, photo], checked: ["a", "copy", "reply", "photo"])
+        XCTAssertEqual(state.leads.count, 3)
+        XCTAssertEqual(state.checkedIDs.count, 4)
+        XCTAssertEqual(state.conversations.count, 1)
+        XCTAssertEqual(state.conversations.first?.others.count, 2)
+        XCTAssertEqual(try JSONDecoder().decode(EmailLeadState.self, from: JSONEncoder().encode(state)), state)
+    }
+
+    func testThreadAndSubjectGroupingDoesNotMergeSeparateRepairs() {
+        var state = EmailLeadState()
+        var reply = lead("b")
+        reply.subject = "Re: Leak"
+        reply.body = "More details"
+        var other = lead("c")
+        other.subject = "Broken window"
+        state.add([lead("a"), reply, other, lead("d", address: "123 Oak St Unit 2")], checked: [])
+        XCTAssertEqual(state.conversations.count, 3)
+        var first = lead("a", address: nil)
+        first.threadID = "thread"
+        other.threadID = "thread"
+        XCTAssertTrue(first.related(to: other))
+    }
+
     func testFitsByPropertyOrAddress() {
         let place = UUID()
         XCTAssertTrue(lead("a", property: place).fits(address: "", propertyID: place))

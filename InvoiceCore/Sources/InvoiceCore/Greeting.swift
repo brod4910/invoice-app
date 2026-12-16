@@ -1,33 +1,36 @@
 import Foundation
 
-/// Who the invoice email says hello to (Brian, 2026-12-11): the person behind the email when
-/// there is one ("ryan@generalestate.com" -> "Ryan"), otherwise the whole client name.
+/// Use a known full name before trying to infer a name from a mailbox.
 public enum Greeting {
-    /// - contactName: the name the email address goes by in Dad's mail, e.g. "Ryan Lee".
     public static func name(contactName: String?, email: String?, clientName: String) -> String {
         let client = clientName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let first = personFirstName(contactName, clientName: client) { return first }
-        if let first = firstName(fromEmail: email) { return first }
-        return client
+        let contact = person(contactName)
+        if let contact, contact.contains(" ") { return contact }
+        if let full = person(client), full.contains(" "),
+           contact == nil || full.split(separator: " ").contains(where: { $0.lowercased() == contact?.lowercased() }) {
+            return full
+        }
+        return contact ?? firstName(fromEmail: email) ?? client
     }
 
-    /// "Hello Ryan," / "Hello General Estate," / "Hello,".
     public static func line(contactName: String?, email: String?, clientName: String) -> String {
         let name = name(contactName: contactName, email: email, clientName: clientName)
-        return name.isEmpty ? "Hello," : "Hello \(name),"
+        return name.isEmpty ? "Hello," : "Hi \(name),"
     }
 
-    /// The first word of a contact's name, unless it is just the client's (company) name again
-    /// or an office mailbox like "Accounts Payable".
-    static func personFirstName(_ contactName: String?, clientName: String) -> String? {
-        guard let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
-              !name.contains("@"),
-              name.compare(clientName, options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame
-        else { return nil }
-        let words = name.split(whereSeparator: { $0 == " " || $0 == "," }).map(String.init)
-        guard let first = words.first, looksLikeFirstName(first),
-              !words.contains(where: { genericWords.contains($0.lowercased()) }) else { return nil }
-        return capitalized(first)
+    private static func person(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let parts = raw.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count <= 2, !parts.contains("") else { return nil }
+        // Gmail display names can be written as "Hyman, Earl".
+        let words = parts.reversed().joined(separator: " ").split(whereSeparator: \.isWhitespace)
+        guard (1...5).contains(words.count), words.allSatisfy({ word in
+            word.contains(where: \.isLetter) && word.allSatisfy { $0.isLetter || "-'’.".contains($0) }
+                && !genericWords.contains(word.lowercased().replacingOccurrences(of: ".", with: ""))
+        }) else { return nil }
+        return words.map { word in
+            word == word.lowercased() || word == word.uppercased() ? capitalized(String(word)) : String(word)
+        }.joined(separator: " ")
     }
 
     /// "ryan@…", "ryan.lee@…", "ryan_lee@…" -> "Ryan". Office mailboxes (info@, billing@…) give nil.
@@ -55,7 +58,7 @@ public enum Greeting {
         "receivable", "ap", "ar", "invoice", "invoices", "contact", "sales", "support", "help", "hello", "hi",
         "team", "mail", "email", "service", "services", "management", "manager", "property", "properties",
         "leasing", "rentals", "rental", "realty", "estate", "estates", "homes", "home", "group", "llc", "inc",
-        "company", "co", "corp", "maintenance", "frontdesk", "reception", "noreply", "no", "reply", "the",
+        "construction", "partners", "development", "holdings", "company", "co", "corp", "maintenance", "frontdesk", "reception", "noreply", "no", "reply", "the",
         "general", "orders", "finance", "hoa", "association", "apartments", "owner", "owners", "tenant",
     ]
 }
