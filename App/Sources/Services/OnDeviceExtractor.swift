@@ -38,7 +38,12 @@ enum OnDeviceExtractor {
     }
 
     static func prompt(for request: ExtractionRequest) -> String {
-        var parts: [String] = []
+        var parts = ["Purpose: " + request.purpose.rawValue]
+        if let client = request.currentClient { parts.append("Current client: " + client) }
+        if let address = request.currentAddress { parts.append("Current address: " + address) }
+        if let hint = request.spellingHint { parts.append("Past spelling for the same words, a hint only: " + hint) }
+        let properties = request.relevantProperties
+        if !properties.isEmpty { parts.append("Known properties:\n" + properties.joined(separator: "\n")) }
         // Keep the prompt small: the on-device model has a short context window.
         let clients = request.knownClients.suffix(50)
         if !clients.isEmpty { parts.append("Known clients:\n" + clients.joined(separator: "\n")) }
@@ -54,13 +59,18 @@ enum OnDeviceExtractor {
     Copy only what is in the transcript. Do not add anything that is not in it.
 
     Rules:
-    - Make one charge for each price said. Put all the work that one price pays for in that charge.
+    - Current job, clients, properties and existing items are context only. Never copy their numbers as charges.
+    - For client or address questions, extract only the answer. Match a property code only when clear. Keep the spoken number and unit. Sound-alikes such as Dohini/Doheny or Whire Share/Wilshire need supporting evidence. Keep uncertain words in notes.
+    - Email is a request. Record sender, site and requested tasks in notes, no charges or changes. For shared text and speech bill only completed work. Leave planned or declined work in notes.
+    - Copy the exact phrase supporting each final price into priceQuote. If uncertain which task it belongs to, leave price empty and flag in notes. Apartment 250 is never a price.
+    - Three hours at eighty dollars = 3 at 80. Three hours, two forty total = 1 at 240. Two bedrooms, four hundred for both = 1 at 400.
+    - Normally 300 but charged 250 means only 250. Labor 200, materials 75, total 275 means two charges, never a third for the total.
     - When one price covers several tasks, such as a price for the whole job, for both, or a total, those tasks share one charge. Do not split them up.
     - Only make a charge with an empty price for work that clearly has no price said for it.
     - Every charge must be work the transcript says was done. If no work is described, return no charges.
     - A price must be a number said in the transcript. Never make up a price.
     - Prices are US dollars. For a per-unit or hourly price, set quantity to the count or hours. Otherwise quantity is 1.
-    - Leave any field empty if the transcript does not mention it.
+    - Leave any field empty if the transcript does not mention it. Use the exact known spelling only for a clear match.
     - Write spoken email addresses with @ and dots.
     - If the client's name matches a known client, use that spelling.
     - Do not repeat items already on the job.
@@ -68,7 +78,8 @@ enum OnDeviceExtractor {
     Corrections:
     - If the speaker corrects an item already on the job, for example "instead of", "I meant", "change", "make that", or "actually", add a change with that item's number. Do not add a new charge for it.
     - In a change, fill in only what the speaker corrected. For new wording, write the whole item again with only the corrected words swapped.
-    - Set remove only if the speaker says to take the item off.
+    - Use the last correction. "125 Oak Street, no, 152 Oak Street" means 152. "Actually apartment 3B" changes only the unit.
+    - For correctItem target item 1. "Make that two fifty" changes only the price to 250. "Bathroom, I mean kitchen" keeps the price. "I didn't do the painting" removes only the painting. Leave ambiguous targets unchanged and flag in notes.
     """
 }
 
@@ -84,7 +95,9 @@ struct JobNotes {
     var jobAddress: String?
     @Guide(description: "A few words summarizing the job, only if work is described")
     var jobTitle: String?
-    @Guide(description: "One entry per price said, holding all the work that price pays for. Empty if no work is described.")
+    @Guide(description: "Known property code such as P2 when clearly identified")
+    var property: String?
+    @Guide(description: "One entry per final charge, including completed work missing a price")
     var charges: [JobNotesCharge]
     @Guide(description: "Corrections to items already on the job, by item number. Empty if nothing is corrected.")
     var changes: [JobNotesChange]
@@ -103,7 +116,8 @@ struct JobNotes {
                     description: ExtractionGrounding.joinWork($0.work),
                     quantity: $0.quantity > 0 ? $0.quantity : 1,
                     unitPriceCents: $0.priceDollars.map { Int(($0 * 100).rounded()) },
-                    details: $0.details.nonEmpty
+                    details: $0.details.nonEmpty,
+                    unit: $0.unit.nonEmpty, priceQuote: $0.priceQuote ?? ""
                 )
             },
             notes: notes.nonEmpty,
@@ -113,9 +127,10 @@ struct JobNotes {
                     newDescription: $0.newDescription.nonEmpty,
                     newQuantity: $0.newQuantity.flatMap { $0 > 0 ? $0 : nil },
                     newUnitPriceCents: $0.newPriceDollars.map { Int(($0 * 100).rounded()) },
-                    remove: $0.remove
+                    remove: $0.remove, priceQuote: $0.priceQuote ?? ""
                 )
-            }
+            },
+            property: property.nonEmpty
         )
     }
 }
@@ -128,6 +143,10 @@ struct JobNotesCharge {
     var quantity: Double
     @Guide(description: "The price said for this work in US dollars, per unit or hour if quantity is more than 1. Empty only if no price was said for it.")
     var priceDollars: Double?
+    @Guide(description: "Exact words from this recording giving that price, empty if none")
+    var priceQuote: String?
+    @Guide(description: "Apartment or unit where this work was done")
+    var unit: String?
     @Guide(description: "Materials, sizes or other specifics")
     var details: String?
 }
@@ -140,6 +159,8 @@ struct JobNotesChange {
     var newDescription: String?
     @Guide(description: "The corrected price in US dollars. Empty if the price is not corrected.")
     var newPriceDollars: Double?
+    @Guide(description: "Exact words from this recording giving that price, empty if none")
+    var priceQuote: String?
     @Guide(description: "The corrected count or hours. Empty if not corrected.")
     var newQuantity: Double?
     @Guide(description: "True only if the speaker says to take this item off")

@@ -78,15 +78,17 @@ public struct ItemChange: Codable, Equatable, Sendable {
     public var newDescription: String?
     public var newQuantity: Double?
     public var newUnitPriceCents: Int?
+    public var priceQuote: String?
     public var remove: Bool
 
     public init(itemNumber: Int, newDescription: String? = nil, newQuantity: Double? = nil,
-                newUnitPriceCents: Int? = nil, remove: Bool = false) {
+                newUnitPriceCents: Int? = nil, remove: Bool = false, priceQuote: String? = nil) {
         self.itemNumber = itemNumber
         self.newDescription = newDescription
         self.newQuantity = newQuantity
         self.newUnitPriceCents = newUnitPriceCents
         self.remove = remove
+        self.priceQuote = priceQuote
     }
 
     public var isEmpty: Bool {
@@ -98,6 +100,7 @@ public struct ItemChange: Codable, Equatable, Sendable {
         case newDescription = "new_description"
         case newQuantity = "new_quantity"
         case newUnitPriceCents = "new_unit_price_cents"
+        case priceQuote = "price_quote"
         case remove
     }
 }
@@ -133,13 +136,15 @@ public struct ExtractedItem: Codable, Equatable, Sendable {
     public var details: String?
     /// The unit or apartment this item was for ("2B"); nil for the whole property.
     public var unit: String?
+    public var priceQuote: String?
 
-    public init(description: String, quantity: Double = 1, unitPriceCents: Int? = nil, details: String? = nil, unit: String? = nil) {
+    public init(description: String, quantity: Double = 1, unitPriceCents: Int? = nil, details: String? = nil, unit: String? = nil, priceQuote: String? = nil) {
         self.description = description
         self.quantity = quantity
         self.unitPriceCents = unitPriceCents
         self.details = details
         self.unit = unit
+        self.priceQuote = priceQuote
     }
 
     enum CodingKeys: String, CodingKey {
@@ -148,11 +153,17 @@ public struct ExtractedItem: Codable, Equatable, Sendable {
         case unitPriceCents = "unit_price_cents"
         case details
         case unit
+        case priceQuote = "price_quote"
     }
 }
 
 /// The request body the app sends to the extraction proxy.
 public struct ExtractionRequest: Codable, Equatable, Sendable {
+    public enum Purpose: String, Codable, Sendable { case work, client, address, correctItem, email, shared }
+    public var purpose: Purpose
+    public var currentClient: String?
+    public var currentAddress: String?
+    public var spellingHint: String?
     public var transcript: String
     /// Items already on the job, so a follow-up recording only adds what is new.
     public var existingItems: [String]
@@ -161,7 +172,13 @@ public struct ExtractionRequest: Codable, Equatable, Sendable {
     /// Properties Dad works at regularly, one line each, from `PropertyCatalog.lines`.
     public var knownProperties: [String]
 
-    public init(transcript: String, existingItems: [String] = [], knownClients: [String] = [], knownProperties: [String] = []) {
+    public init(transcript: String, existingItems: [String] = [], knownClients: [String] = [], knownProperties: [String] = [],
+                purpose: Purpose = .work, currentClient: String? = nil, currentAddress: String? = nil,
+                spellingHint: String? = nil) {
+        self.spellingHint = spellingHint
+        self.purpose = purpose
+        self.currentClient = currentClient
+        self.currentAddress = currentAddress
         self.transcript = transcript
         self.existingItems = existingItems
         self.knownClients = knownClients
@@ -169,6 +186,10 @@ public struct ExtractionRequest: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case purpose
+        case currentClient = "current_client"
+        case currentAddress = "current_address"
+        case spellingHint = "spelling_hint"
         case transcript
         case existingItems = "existing_items"
         case knownClients = "known_clients"

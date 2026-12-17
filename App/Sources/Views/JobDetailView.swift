@@ -24,22 +24,17 @@ struct JobDetailView: View {
     @State private var checkingAddress = false
     @State private var combiningItems = false
     @State private var confirmDelete = false
-    @State private var updatingDraft = false
-    @State private var draftMessage: String?
-    /// Problems found before drafting (no email, missing prices): asks before going ahead.
-    @State private var draftWarnings: [String]?
-    /// Several people could get the invoice: Dad ticks who.
-    @State private var emailChoices: EmailChoices?
-    /// Set when the email choices were answered, so drafting carries on once that sheet closes.
-    @State private var draftAfterChoosing = false
+    @State private var savingDraft = false
 
     var body: some View {
         List {
             headerSection
 
-            actionsSection
-            draftStatusSections
-            Section("Items") {
+            FoundEmailBanner(job: job)
+            Section {
+                if !job.title.isEmpty {
+                    Text(job.title).font(.headline)
+                }
                 if job.items.isEmpty {
                     Text(job.isProcessing ? "Writing up what you said…" : "No items yet.")
                         .foregroundStyle(.secondary)
@@ -51,24 +46,45 @@ struct JobDetailView: View {
                                 .tint(.red)
                         }
                 }
-                if job.items.count > 1 {
-                    // Dad often says one price for several things; this folds them into one item.
-                    Button { combiningItems = true } label: {
-                        Label("Combine items into one", systemImage: "square.stack.3d.up")
-                            .font(.body.weight(.semibold))
-                    }
-                    .buttonStyle(.borderless)
-                }
+                HStack {
+                    Text(job.hasMissingPrices ? "Total so far" : "Total")
+                    Spacer()
+                    Text(Money.format(cents: job.totalCents)).monospacedDigit()
+                }.font(.title2.bold())
             }
+            Section {
+                if !job.items.isEmpty || job.goesOnMonthlyInvoice || job.needsAddressCheck || job.needsPropertyChoice || job.needsClientChoice {
+                    ActionButton(title: "Add more work", systemImage: "mic.fill") { showRecorder = true }
+                }
+                AddMediaButtons(job: job)
+            }
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
+            draftStatusSections
             JobMediaSection(job: job, onOpen: { viewingMedia = $0 }, onDelete: { deletingMedia = $0 })
 
             failedRecordingsSection
         }
-        .navigationTitle(job.displayTitle)
+        .disabled(savingDraft)
+        .contentMargins(.top, 8, for: .scrollContent)
+        .listSectionSpacing(12)
+        .safeAreaInset(edge: .bottom) {
+            nextStep.padding(.horizontal, 20).padding(.vertical, 10).background(.regularMaterial)
+        }
+        .navigationBarBackButtonHidden(savingDraft)
+        .navigationTitle("Job details")
+        .navigationSubtitle(job.jobDate.formatted(.dateTime.weekday(.wide).month(.wide).day()))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Menu {
+                if job.items.count > 1 {
+                    Button { combiningItems = true } label: { Label("Combine items", systemImage: "square.stack.3d.up") }
+                }
+                if !job.goesOnMonthlyInvoice && !job.items.isEmpty {
+                    Button { review() } label: { Label("Review invoice", systemImage: "doc.text") }
+                }
                 // Emails can't be said reliably, so typing them stays possible, out of Dad's way.
                 Button { editingClient = true } label: { Label("Edit client details", systemImage: "person.text.rectangle") }
                 if job.client?.properties.isEmpty == false {
@@ -84,6 +100,7 @@ struct JobDetailView: View {
             } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel("More")
             }
+            .disabled(savingDraft)
         }
         // Simulator only: type more for this job, since the Mac's mic can't be used there.
         .simulatorTyping(job: job)
@@ -117,33 +134,6 @@ struct JobDetailView: View {
                  ? "\"\(job.address)\" wasn't found on Apple Maps."
                  : "\"\(job.address)\" could be more than one place on Apple Maps.")
         }
-        .confirmationDialog(
-            "Put it in Gmail anyway?",
-            isPresented: Binding(get: { draftWarnings != nil }, set: { if !$0 { draftWarnings = nil } }),
-            titleVisibility: .visible,
-            presenting: draftWarnings
-        ) { _ in
-            Button("Put it in Gmail") { Task { await updateDraft() } }
-            Button("Cancel", role: .cancel) {}
-        } message: { warnings in
-            Text(warnings.joined(separator: "\n"))
-        }
-        .sheet(item: $emailChoices, onDismiss: {
-            if draftAfterChoosing {
-                draftAfterChoosing = false
-                checkThenDraft()
-            }
-        }) { choices in
-            EmailChoiceSheet(clientName: job.client?.name ?? "this client", people: choices.people) { emails in
-                if let client = job.client, let first = emails.first {
-                    client.email = first
-                    client.otherEmails = Array(emails.dropFirst())
-                    try? context.save()
-                }
-                draftAfterChoosing = true
-                emailChoices = nil
-            }
-        }
         .fullScreenCover(isPresented: $showRecorder) {
             RecordingView(existingJob: job) { _ in showRecorder = false }
         }
@@ -172,11 +162,7 @@ struct JobDetailView: View {
             }
         }
         .sheet(isPresented: $confirmDelete) {
-            DeleteConfirmView.forJob(job) {
-                context.delete(job)
-                try? context.save()
-                dismiss()
-            }
+            DeleteConfirmView.forJob(job) { dismiss() }
         }
     }
 }
@@ -242,80 +228,55 @@ extension JobDetailView {
                     }
                     .buttonStyle(.plain)
                 }
-                if let emails = job.client?.invoiceEmails, !emails.isEmpty {
-                    Label(emails.joined(separator: ", "), systemImage: "envelope")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                let emails = job.client?.invoiceEmails ?? []
+                Button { editingClient = true } label: {
+                    Label(emails.isEmpty ? "Add email" : emails.joined(separator: ", "),
+                          systemImage: "envelope")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
-
-                Divider().padding(.vertical, 4)
-
-                // What the job was, when, how much, and where it stands.
-                if !job.title.isEmpty { Text(job.title).font(.headline) }
-                Text(job.jobDate, format: .dateTime.weekday(.wide).month(.wide).day())
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(Money.format(cents: job.totalCents))
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    .monospacedDigit()
-                StatusBadge(job: job)
+                .buttonStyle(.borderless)
             }
-            .padding(.vertical, 6)
+            .padding(.top, 4)
         }
     }
 
-    /// The three things Dad does on a job, together near the top.
-    @ViewBuilder
-    fileprivate var actionsSection: some View {
-        Section {
-            VStack(spacing: 10) {
-                // An email about this place that hasn't been used yet: one tap adds it.
-                FoundEmailBanner(job: job)
+    private func review() { navigator?.open(.invoicePreview(job)) }
 
-                ActionButton(title: "Add more to this job", systemImage: "mic.fill") { showRecorder = true }
-
-                AddMediaButtons(job: job)
-
-                if job.goesOnMonthlyInvoice {
-                    // Extra work at a monthly property is billed with that month's invoice.
-                    ActionButton(title: "On the \(MonthlyBilling.monthName(monthlyMonth)) invoice",
-                                 systemImage: "calendar", kind: .primary) {
-                        if let property = job.property { navigator?.open(.monthlyInvoice(property, monthlyMonth)) }
-                    }
-                    Text(monthlyInvoiceNote)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                } else {
-                    // The main action: straight into Gmail drafts, no extra page to go through.
-                    ActionButton(title: invoiceButtonTitle,
-                                 systemImage: "paperplane.fill", kind: .primary, busy: updatingDraft) {
-                        Task { await startDraft() }
-                    }
-                    .disabled(job.items.isEmpty || updatingDraft)
-
-                    Button("See the invoice first") { navigator?.open(.invoicePreview(job)) }
-                        .font(.body.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .padding(.top, 2)
-                        .disabled(job.items.isEmpty)
-                }
+    @ViewBuilder private var nextStep: some View {
+        if job.isProcessing {
+            ProgressView("Writing up your job…")
+        } else if job.needsClientChoice {
+            ActionButton(title: "Choose client", systemImage: "person", kind: .primary) { pickingClient = true }
+        } else if job.needsAddressCheck {
+            ActionButton(title: "Check address", systemImage: "mappin.circle", kind: .primary) { checkingAddress = true }
+        } else if job.needsPropertyChoice {
+            ActionButton(title: "Choose property", systemImage: "building.2", kind: .primary) { pickingProperty = true }
+        } else if let item = job.sortedItems.first(where: { $0.unitPriceCents == nil }) {
+            ActionButton(title: "Add missing price", systemImage: "mic.fill", kind: .primary) {
+                changing = ChangeRequest(target: .item(item))
             }
-            .listRowInsets(EdgeInsets())
+        } else if job.goesOnMonthlyInvoice, let property = job.property {
+            ActionButton(title: "View \(MonthlyBilling.monthName(monthlyMonth)) invoice", systemImage: "calendar", kind: .primary) {
+                navigator?.open(.monthlyInvoice(property, monthlyMonth))
+            }
+        } else if job.items.isEmpty {
+            ActionButton(title: "Record work", systemImage: "mic.fill", kind: .primary) { showRecorder = true }
+        } else if job.latestInvoice?.isSent == true {
+            if InvoiceBuilder.changedSinceSent(job) {
+                ActionButton(title: "Review correction", systemImage: "doc.text", kind: .primary, action: review)
+            } else {
+                Label("Invoice sent", systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+        } else {
+            InvoiceDraftActions(job: job, working: $savingDraft, review: review)
         }
-        .listRowBackground(Color.clear)
-
-    }
-
-    fileprivate var invoiceButtonTitle: String {
-        guard let invoice = job.latestInvoice else { return "Put invoice in Gmail" }
-        if invoice.isSent { return "Make a corrected invoice" }
-        return invoice.isWaitingToSend ? "Update invoice in Gmail" : "Put invoice in Gmail"
     }
 
     /// Whether the invoice was sent, is waiting in Gmail drafts, needs updating, or is being put there.
     @ViewBuilder
     fileprivate var draftStatusSections: some View {
-        if let invoice = job.latestInvoice, invoice.isSent, draftMessage == nil, !updatingDraft {
+        if let invoice = job.latestInvoice, invoice.isSent {
             Section {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -324,7 +285,7 @@ extension JobDetailView {
                         Text("Sent \(invoice.sentAt?.formatted(date: .long, time: .omitted) ?? "")\(invoice.sentTo.isEmpty ? "" : " to \(invoice.sentTo)").")
                             .font(.body)
                         if InvoiceBuilder.changedSinceSent(job) {
-                            Text("You changed this job after it was sent. The client has the old invoice. To send a corrected one, tap Make a corrected invoice.")
+                            Text("You changed this job after it was sent. The client has the old invoice. To send a corrected one, tap Review correction.")
                                 .font(.body)
                                 .foregroundStyle(.orange)
                         }
@@ -345,14 +306,13 @@ extension JobDetailView {
                 }
                 .padding(.vertical, 4)
             }
-        } else if let invoice = job.latestInvoice, !invoice.isWaitingToSend, !invoice.isSent, job.status != .draft,
-                  draftMessage == nil, !updatingDraft {
+        } else if let invoice = job.latestInvoice, !invoice.isWaitingToSend, !invoice.isSent, job.status != .draft {
             Section {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Invoice #\(String(format: "%04d", invoice.number)) was not sent").font(.title3.bold())
-                        Text("Its Gmail draft was deleted before it was sent. Tap Put invoice in Gmail to make it again.")
+                        Text("Its Gmail draft was deleted before it was sent. Tap Save to Gmail to make it again.")
                             .font(.body)
                             .foregroundStyle(.secondary)
                     }
@@ -361,33 +321,10 @@ extension JobDetailView {
             }
         }
 
-        if InvoiceBuilder.draftIsOutOfDate(job) || draftMessage != nil || updatingDraft {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    if updatingDraft {
-                        Text(job.media.contains(where: { $0.isVideo && $0.driveLink.isEmpty })
-                             ? "Putting the invoice in Gmail. The videos go on Google Drive first, which can take a few minutes. Keep the app open."
-                             : "Putting the invoice in Gmail…")
-                            .font(.subheadline)
-                    } else if InvoiceBuilder.draftIsOutOfDate(job) {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: "envelope.badge").foregroundStyle(.blue)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Invoice needs updating").font(.headline)
-                                Text("You've changed this job since the invoice was saved to Gmail. Tap Update invoice in Gmail.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    if let draftMessage {
-                        Text(draftMessage).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
+        if InvoiceBuilder.draftIsOutOfDate(job) {
+            Label("Your Gmail draft needs updating.", systemImage: "envelope.badge")
+                .foregroundStyle(.orange)
         }
-
     }
 
     @ViewBuilder
@@ -408,22 +345,6 @@ extension JobDetailView {
         }
     }
 
-    /// The invoice button: finds the client's email if it's missing, then drafts.
-    fileprivate func startDraft() async {
-        draftMessage = nil
-        if let client = job.client, !client.name.isEmpty, client.email.isEmpty {
-            updatingDraft = true
-            let outcome = await processor.findEmail(for: client, address: job.address)
-            updatingDraft = false
-            if case .choices(let people) = outcome {
-                emailChoices = EmailChoices(people: people)
-                return
-            }
-        }
-        checkThenDraft()
-    }
-
-    /// Drafts right away, or first asks if something's missing (it can still go to drafts).
     /// One of the real addresses Apple Maps found, picked by hand.
     fileprivate func useAddress(_ address: String) {
         job.address = AddressConfirming.keepingUnit(of: job.address, in: address)
@@ -431,23 +352,6 @@ extension JobDetailView {
         job.addressChoices = []
         processor.resolveProperty(for: job)
         try? context.save()
-    }
-
-    fileprivate func checkThenDraft() {
-        let warnings = InvoiceBuilder.warnings(for: job)
-        if warnings.isEmpty {
-            Task { await updateDraft() }
-        } else {
-            draftWarnings = warnings
-        }
-    }
-
-    /// Under the monthly invoice button: its number once made, otherwise the day it will be.
-    fileprivate var monthlyInvoiceNote: String {
-        if let invoice = job.monthlyInvoice, invoice.number > 0 {
-            return "Invoice #\(String(format: "%04d", invoice.number))"
-        }
-        return "Made on \(MonthlyBilling.billingDay(monthlyMonth).formatted(.dateTime.month(.wide).day()))"
     }
 
     /// The month whose invoice this job's work goes on.
@@ -462,17 +366,6 @@ extension JobDetailView {
         return month
     }
 
-    fileprivate func updateDraft() async {
-        updatingDraft = true
-        defer { updatingDraft = false }
-        do {
-            // Drop notes the job has settled since (e.g. a price typed in), before the job record is made.
-            await processor.refreshNotes(of: job)
-            draftMessage = try await InvoiceBuilder.saveToGmail(job: job, gmail: gmail, context: context)
-        } catch {
-            draftMessage = error.localizedDescription
-        }
-    }
 }
 
 /// One line item. Tap the arrow to open its details (the "drop-down"); tap the text to edit.
@@ -504,11 +397,11 @@ struct LineItemRow: View {
                 }
                 Spacer()
                 if item.unitPriceCents == nil {
-                    Text("Price?")
+                    Text("Add price")
                         .font(.title3.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Color.orange, in: Capsule())
+                        .background(Color.orange.opacity(0.25), in: Capsule())
                 } else {
                     Text(Money.format(cents: item.totalCents)).font(.title3.bold()).monospacedDigit()
                 }

@@ -88,7 +88,14 @@ export async function handleRequest(
     }
     const parsed = ExtractionRequestSchema.safeParse(body);
     if (!parsed.success) return json({ error: "Invalid request", issues: parsed.error.issues }, 400);
-    return json(await extract(parsed.data, env), 200);
+    const result = await extract(parsed.data, env);
+    // This field becomes a property heading on the invoice. Hourly billing uses quantity.
+    for (const item of result.items) {
+      if (item.unit && /^(?:(?:per|an?)\s+)?(?:hours?|hrs?|days?|minutes?|mins?|each)$/i.test(item.unit.trim())) {
+        item.unit = null;
+      }
+    }
+    return json(result, 200);
   } catch (err) {
     if (err instanceof HttpError) return json({ error: err.message }, err.status);
     if (err instanceof Anthropic.RateLimitError) return json({ error: "Busy, try again shortly" }, 503);

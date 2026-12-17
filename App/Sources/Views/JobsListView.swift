@@ -4,7 +4,6 @@ import SwiftUI
 
 struct JobsListView: View {
     @Query(sort: \Job.jobDate, order: .reverse) private var jobs: [Job]
-    @Environment(\.modelContext) private var context
     @State private var deletingJob: Job?
 
     /// Jobs whose invoice was sent are under Sent invoices instead.
@@ -33,10 +32,7 @@ struct JobsListView: View {
             }
         }
         .sheet(item: $deletingJob) { job in
-            DeleteConfirmView.forJob(job) {
-                context.delete(job)
-                try? context.save()
-            }
+            DeleteConfirmView.forJob(job)
         }
     }
 }

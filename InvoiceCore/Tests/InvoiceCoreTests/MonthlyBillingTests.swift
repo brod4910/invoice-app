@@ -34,6 +34,38 @@ final class MonthlyBillingTests: XCTestCase {
 }
 
 final class PropertyCatalogTests: XCTestCase {
+    func testPastAddressesNeedConfirmationOnlyOnce() {
+        let history = ["  ", "123 Oak Street", "123 Oak St.", "21 Elm St", " 88 Birch Ave ", "88 Birch Avenue"]
+        XCTAssertEqual(PropertyCatalog.unsaved(history, saved: ["123 Oak St, Los Angeles"]), ["21 Elm St", "88 Birch Avenue"])
+        XCTAssertTrue(PropertyCatalog.unsaved(["21 Elm Street"], saved: ["21 Elm St"]).isEmpty)
+    }
+
+    func testCompleteOnlyUniqueAddressForThisClient() {
+        let saved = ["125 Oak Street, Los Angeles", "125 Oak Street, Pasadena"]
+        XCTAssertNil(PropertyCatalog.completion("125 Oak St", in: saved))
+        XCTAssertEqual(PropertyCatalog.matchingIndices("125 Oak St, Pasadena", in: saved), [1])
+        XCTAssertEqual(PropertyCatalog.completion("125 Oak St", in: [saved[0]]), saved[0])
+        XCTAssertNil(PropertyCatalog.completion("127 Oak Street", in: saved))
+        XCTAssertNil(PropertyCatalog.completion("125 Oak St Unit 2", in: ["125 Oak Street"]))
+    }
+
+    func testSuggestedPropertyCannotChangeNumbers() {
+        XCTAssertFalse(PropertyCatalog.allowsSuggestion("125 Oak St", for: "127 Oak Street"))
+        XCTAssertFalse(PropertyCatalog.allowsSuggestion("125 Oak St Unit 3", for: "125 Oak St #4"))
+        XCTAssertFalse(PropertyCatalog.allowsSuggestion("125 Oak St Apt 3", for: "125 Oak St"))
+        XCTAssertTrue(PropertyCatalog.allowsSuggestion("125 Oak St", for: "125 Oak St #4"))
+        XCTAssertTrue(PropertyCatalog.allowsSuggestion("125 Oak St Unit 3", for: "125 Oak Street #3"))
+    }
+
+    func testKeepDistinctUnitsAndDoNotGuessAnApartment() {
+        let saved = ["22 Main St Apt 2B", "22 Main Street #3"]
+        XCTAssertEqual(PropertyCatalog.matchingIndices("22 Main Street Unit #2B", in: saved), [0])
+        XCTAssertEqual(PropertyCatalog.matchingIndices("22 Main St Apartment 3", in: saved), [1])
+        XCTAssertEqual(PropertyCatalog.unsaved(["22 Main St Apt 4"], saved: saved), ["22 Main St Apt 4"])
+        XCTAssertNil(PropertyCatalog.completion("22 Main St", in: [saved[0]]))
+        XCTAssertTrue(PropertyCatalog.matchingIndices("22 Main St", in: saved).isEmpty)
+    }
+
     private let entries = [
         PropertyEntry(id: UUID(), name: "Oak Apartments", address: "123 Oak St", clientName: "Crown Management", units: ["1", "2B"]),
         PropertyEntry(id: UUID(), address: "9 Elm Ave", clientName: "Mary Johnson"),

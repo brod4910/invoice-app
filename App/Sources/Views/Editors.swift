@@ -177,8 +177,7 @@ struct ClientEditor: View {
            property.client?.id != job.client?.id || (addressChanged && !AddressMatching.same(property.address, address)) {
             job.property = nil
         }
-        // An address typed in here is taken as written, so a new one becomes a new place.
-        if job.property == nil { processor.resolveProperty(for: job, addingNew: addressChanged) }
+        if job.property == nil { processor.resolveProperty(for: job) }
         try? context.save()
         dismiss()
     }
@@ -270,69 +269,93 @@ struct DeleteConfirmView: View {
     let name: String
     let detail: String?
     let deleteLabel: String
+    var job: Job? = nil
     let onDelete: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(GmailClient.self) private var gmail
+    @State private var working = false
+    @State private var failure: String?
 
     var body: some View {
-        VStack(spacing: 28) {
-            Image(systemName: "trash.circle.fill")
-                .font(.system(size: 80))
-                .foregroundStyle(.red)
-                .padding(.top, 32)
-            Text(question)
-                .font(.largeTitle.bold())
-                .multilineTextAlignment(.center)
-            VStack(spacing: 8) {
-                Text(name)
-                    .font(.title.bold())
-                    .multilineTextAlignment(.center)
-                if let detail {
-                    Text(detail)
-                        .font(.title2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: "trash.circle.fill")
+                        .font(.system(size: 68))
+                        .foregroundStyle(.red)
+                    Text(question).font(.largeTitle.bold())
+                    Text(name).font(.title.bold())
+                    if let detail {
+                        Text(detail).font(.title2).foregroundStyle(.secondary)
+                    }
+                    if let job, !job.isGone, job.invoices.contains(where: { !$0.draftLinks.isEmpty }) {
+                        Text("This also removes this job’s unsent invoice and job record drafts from Gmail. Sent emails and monthly drafts stay in Gmail.")
+                            .font(.title3)
+                    }
+                    Text("This can't be undone.").font(.title2).foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.top)
             }
-            Text("This can't be undone.")
-                .font(.title2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button {
-                dismiss()
-            } label: {
+            Button { dismiss() } label: {
                 Text("No, keep it")
                     .font(.title.bold())
-                    .frame(maxWidth: .infinity, minHeight: 80)
+                    .frame(maxWidth: .infinity, minHeight: 70)
             }
             .buttonStyle(.borderedProminent)
             .tint(.blue)
             Button {
-                // Close the pop-up first so it never redraws a deleted job or item.
-                dismiss()
-                onDelete()
+                if let job {
+                    working = true
+                    Task {
+                        do {
+                            try await InvoiceBuilder.deleteJob(job, gmail: gmail, context: context)
+                            dismiss()
+                            onDelete()
+                        } catch {
+                            working = false
+                            failure = error.localizedDescription
+                        }
+                    }
+                } else {
+                    dismiss()
+                    onDelete()
+                }
             } label: {
-                Text(deleteLabel)
-                    .font(.title.bold())
-                    .frame(maxWidth: .infinity, minHeight: 80)
+                Group {
+                    if working { ProgressView("Deleting…") }
+                    else { Text(deleteLabel).font(.title2.bold()) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 70)
             }
             .buttonStyle(.bordered)
             .tint(.red)
         }
+        .disabled(working)
+        .interactiveDismissDisabled(working)
         .padding()
         .presentationDetents([.large])
+        .alert("Job kept", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK") { failure = nil }
+        } message: {
+            Text(failure ?? "")
+        }
     }
 }
 
 extension DeleteConfirmView {
-    static func forJob(_ job: Job, onDelete: @escaping () -> Void) -> DeleteConfirmView {
+    static func forJob(_ job: Job, onDelete: @escaping () -> Void = {}) -> DeleteConfirmView {
         var parts = [job.jobDate.formatted(date: .abbreviated, time: .omitted)]
         if !job.displayAddress.isEmpty { parts.insert(job.displayAddress, at: 0) }
         if !job.items.isEmpty { parts.append(Money.format(cents: job.totalCents)) }
-        return DeleteConfirmView(question: "Are you sure you want to delete this job?",
+        let hasDrafts = job.invoices.contains { !$0.draftLinks.isEmpty }
+        return DeleteConfirmView(question: "Delete this job?",
                                  name: job.displayTitle,
                                  detail: parts.joined(separator: "\n"),
-                                 deleteLabel: "Yes, delete job",
-                                 onDelete: onDelete)
+                                 deleteLabel: hasDrafts ? "Delete job and drafts" : "Yes, delete job",
+                                 job: job, onDelete: onDelete)
     }
 
     static func forItem(_ item: LineItem, onDelete: @escaping () -> Void) -> DeleteConfirmView {

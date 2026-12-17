@@ -81,6 +81,13 @@ struct ClientSetupView: View {
     @Bindable var client: Client
     @Environment(\.modelContext) private var context
 
+    private var unsavedAddresses: [String] {
+        let past = client.jobs.filter {
+            !$0.isGone && $0.property == nil && !$0.needsAddressCheck && !$0.isProcessing && $0.monthlyInvoice == nil
+        }.sorted { $0.jobDate > $1.jobDate }
+        return PropertyCatalog.unsaved(past.map(\.address), saved: client.properties.map(\.address))
+    }
+
     var body: some View {
         Form {
             Section("Client") {
@@ -102,6 +109,10 @@ struct ClientSetupView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(property.displayName).font(.headline)
                             if !property.name.isEmpty { Text(property.address).font(.subheadline) }
+                            if !property.jobs.isEmpty {
+                                Text(property.jobs.count == 1 ? "1 job" : "\(property.jobs.count) jobs")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                             Text(property.billsMonthly
                                  ? "\(Money.format(cents: property.monthlyTotalCents)) every month"
                                  : "No monthly charges: each job gets its own invoice")
@@ -122,6 +133,18 @@ struct ClientSetupView: View {
                 Text("Properties")
             } footer: {
                 Text("A property with monthly charges gets one invoice on the last day of every month, with the extra work done there that month added on.")
+            }
+            let addresses = unsavedAddresses
+            if !addresses.isEmpty && !client.name.trimmingCharacters(in: .whitespaces).isEmpty {
+                Section {
+                    ForEach(addresses, id: \.self) { address in
+                        SavePropertyButton(client: client, address: address, title: address)
+                    }
+                } header: {
+                    Text("Unsaved addresses from past jobs")
+                } footer: {
+                    Text("Tap an address to save it for next time. New properties have no monthly charges.")
+                }
             }
         }
         .navigationTitle(client.name.isEmpty ? "Client" : client.name)
@@ -339,5 +362,40 @@ struct PropertyPickerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+    }
+}
+
+/// Optional manual import for older local jobs with no matching sent invoice.
+struct SavePropertyButton: View {
+    let client: Client
+    let address: String
+    let title: String
+    @Environment(\.modelContext) private var context
+    @State private var confirming = false
+    @State private var failed = false
+
+    var body: some View {
+        Button { confirming = true } label: {
+            Label(title, systemImage: "plus.circle")
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
+        .buttonStyle(.borderless)
+        .confirmationDialog("Save \(address) for \(client.name)?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Save property", action: save)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The app will recognize this address next time. Each job keeps its own invoice.")
+        }
+        .alert("Couldn’t save this property", isPresented: $failed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check the client and address, then try again.")
+        }
+    }
+
+    private func save() {
+        do {
+            try SentPropertyImport.add(address, to: client, context: context)
+        } catch { failed = true }
     }
 }

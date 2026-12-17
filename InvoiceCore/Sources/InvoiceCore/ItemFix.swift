@@ -12,12 +12,13 @@ public enum ItemFix {
 
     /// The price in cents when the words are just a price; nil when anything else was said.
     public static func priceOnly(_ transcript: String) -> Int? {
-        let words = transcript.lowercased()
+        let words = SpokenAmounts.normalized(transcript)
             .replacingOccurrences(of: "\u{2019}", with: "'")
             .split(whereSeparator: \.isWhitespace)
             .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:\"")) }
             .filter { !$0.isEmpty && !priceWords.contains($0) }
-        guard words.count == 1, let cents = Money.parseCents(words[0]), cents >= 0 else { return nil }
+        guard words.count == 1, words[0].range(of: #"^\$?\d[\d,]*(?:\.\d{1,2})?$"#, options: .regularExpression) != nil,
+              let cents = Money.parseCents(words[0]), cents >= 0 else { return nil }
         return cents
     }
 }

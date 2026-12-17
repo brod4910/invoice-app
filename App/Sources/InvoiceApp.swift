@@ -5,7 +5,9 @@ import SwiftData
 struct InvoiceApp: App {
     let container: ModelContainer
     @State private var processor: JobProcessor
-    @State private var gmail = GmailClient()
+    @State private var gmail: GmailClient
+    @State private var clientsReady = false
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let container = try! ModelContainer(
@@ -13,7 +15,9 @@ struct InvoiceApp: App {
             ClientProperty.self, MonthlyCharge.self, MonthlyInvoice.self
         )
         self.container = container
-        _processor = State(initialValue: JobProcessor(context: container.mainContext))
+        let gmail = GmailClient()
+        _gmail = State(initialValue: gmail)
+        _processor = State(initialValue: JobProcessor(context: container.mainContext, gmail: gmail))
     }
 
     var body: some Scene {
@@ -31,10 +35,15 @@ struct InvoiceApp: App {
                     // Once: fold away the copies of places that recordings used to create.
                     processor.cleanUpPropertiesFromRecordings()
                     processor.assignPropertiesToPastJobs()
+                    clientsReady = true
                     MediaImporter.removeOrphanedFiles(context: container.mainContext)
                     await processor.retryPending()
                     await processor.tidyOldNotes()
                     await MailDirectoryStore.shared.refreshIfNeeded()
+                }
+                .task(id: clientsReady && scenePhase == .active ? gmail.signedInEmail : nil) {
+                    guard clientsReady, scenePhase == .active, gmail.isSignedIn else { return }
+                    await SentPropertyImport.shared.scan(gmail: gmail, context: container.mainContext)
                 }
         }
         .modelContainer(container)

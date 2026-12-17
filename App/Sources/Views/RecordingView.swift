@@ -239,7 +239,7 @@ struct RecordingView: View {
             .tint(.green)
 
             Button { phase = .recording; begin() } label: {
-                Label("Oops, keep talking", systemImage: "mic.fill")
+                Label("Keep talking", systemImage: "mic.fill")
                     .font(.title2.bold())
                     .frame(maxWidth: .infinity, minHeight: 64)
             }

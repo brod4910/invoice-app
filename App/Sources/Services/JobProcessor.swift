@@ -9,11 +9,13 @@ import SwiftData
 @Observable
 final class JobProcessor {
     private let context: ModelContext
+    private let gmail: GmailClient?
     private var running = Set<UUID>()
     /// Jobs whose screen is open right now; deleting one of those under the screen could crash.
     private var openJobs = Set<UUID>()
 
-    init(context: ModelContext) {
+    init(context: ModelContext, gmail: GmailClient? = nil) {
+        self.gmail = gmail
         self.context = context
     }
 
@@ -292,7 +294,9 @@ final class JobProcessor {
                 transcript: recording.transcript,
                 existingItems: ExistingItem.numberedList(existing),
                 knownClients: knownClientNames(),
-                knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
+                knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry })),
+                purpose: recording.isWritten ? (recording.sourceEmailID == "shared" ? .shared : .email) : .work,
+                currentClient: job.client?.name, currentAddress: job.address
             )
             let result = try await ExtractionClient.extract(request, existing: existing)
             let addressBefore = job.address
@@ -302,8 +306,6 @@ final class JobProcessor {
             for item in previous { context.delete(item) }
             applyChanges(result.changes, to: current)
             apply(result, to: job, from: recording, overwrite: overwrite, catalog: catalog)
-            // A written address isn't misheard, so a new one is added to the client's places.
-            if recording.isWritten, job.property == nil { resolveProperty(for: job, addingNew: true) }
             recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             // A spoken address that isn't a known place is looked up on Apple Maps.
             if !recording.isWritten, let heard = result.jobAddress, job.address == heard,
@@ -378,6 +380,30 @@ final class JobProcessor {
         job.recordings.contains { $0.state == .done && ($0.correctsAddress || $0.requestedAddressChange != nil) }
     }
 
+    /// Reuse the spelling on a sent PDF only after its recipients and PDF matched.
+    /// Never send old recordings or the trial report to the extraction service.
+    private func spellingHint(for value: String, kind: GuidedAnswer.Kind, job: Job) -> String? {
+        guard let account = gmail?.signedInEmail?.lowercased() else { return nil }
+        let entries = InvoiceTrialStore.shared.trial.entries.filter {
+            !$0.monthly && $0.outcome == .matched && $0.latest.contact.account == account
+        }
+        guard !entries.isEmpty else { return nil }
+        let ids = Set(entries.map(\.id))
+        let invoices = (try? context.fetch(FetchDescriptor<Invoice>())) ?? []
+        var verified: [String] = []
+        for invoice in invoices where ids.contains(invoice.id) && invoice.isSent {
+            guard let previous = invoice.job, previous.id != job.id,
+                  let entry = entries.first(where: { $0.id == invoice.id && $0.draftID == invoice.gmailDraftID }),
+                  let client = previous.client, client.id == entry.latest.contact.clientID,
+                  kind == .client || job.client?.id == client.id,
+                  let clip = previous.sortedRecordings.last(where: { $0.guidedKind == kind }),
+                  !clip.correctsAddress, clip.state == .done,
+                  ClientMatching.normalize(clip.transcript) == ClientMatching.normalize(kind.label + ": " + value) else { continue }
+            verified.append(kind == .client ? entry.latest.contact.name : entry.latest.address)
+        }
+        return ExtractionRequest.spellingHint(for: value, kind: kind, verified: verified)
+    }
+
     /// The answer replaces the job's client or address: it was asked for that one thing.
     /// Claude reads it against the known clients and properties, so a misheard name
     /// ("930 Dohini") becomes the known one ("930 Doheny Dr"). Without signal, the words as
@@ -399,7 +425,10 @@ final class JobProcessor {
         let matched = try? await ExtractionClient.extract(ExtractionRequest(
             transcript: recording.transcript,
             knownClients: knownClientNames(),
-            knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry }))
+            knownProperties: PropertyCatalog.lines(catalog.map({ $0.entry })),
+            purpose: kind == .address ? .address : .client,
+            currentClient: job.client?.name, currentAddress: job.address,
+            spellingHint: spellingHint(for: value, kind: kind, job: job)
         ))
         guard !job.isGone, recording.modelContext != nil, !recording.isDeleted else { return }
         if kind == .address, hasAddressCorrection(job) { return }
@@ -409,17 +438,24 @@ final class JobProcessor {
             let name = matched?.clientName?.trimmingCharacters(in: .whitespaces)
             apply(ExtractionResult(clientName: name?.isEmpty == false ? name : value), to: job, from: recording, overwrite: true)
         case .address:
-            let picked = PropertyCatalog.entry(forCode: matched?.property, in: catalog.map({ $0.entry }))
+            let suggestion = PropertyCatalog.entry(forCode: matched?.property, in: catalog.map(\.entry))
+            let picked = suggestion.flatMap { entry -> PropertyEntry? in
+                guard PropertyCatalog.allowsSuggestion(entry.address, for: value),
+                      let place = catalog.first(where: { $0.entry.id == entry.id })?.property,
+                      !place.isGone, job.client == nil || job.client?.id == place.client?.id else { return nil }
+                return entry
+            }
             let heard = matched?.jobAddress?.trimmingCharacters(in: .whitespaces)
-            let address = picked?.address ?? (heard?.isEmpty == false ? heard! : value)
+            let spoken = suggestion == nil ? (heard.flatMap { $0.isEmpty ? nil : $0 } ?? value) : value
+            let address = picked.map { AddressConfirming.keepingUnit(of: value, in: $0.address) } ?? spoken
             forgetProperty(of: job, unlessAt: address)
             job.address = address
             // The address can settle which past client this is, or help find their email.
             job.addressNeedsCheck = false
             job.addressChoices = []
-            apply(ExtractionResult(property: matched?.property), to: job, from: recording, catalog: catalog)
+            apply(ExtractionResult(property: picked == nil ? nil : matched?.property), to: job, from: recording, catalog: catalog)
             if picked == nil {
-                await confirmAddress(of: job, heard: address, readings: matched?.addressCandidates ?? [], recording: recording)
+                await confirmAddress(of: job, heard: address, readings: suggestion == nil ? matched?.addressCandidates ?? [] : [], recording: recording)
             }
         }
     }
@@ -472,9 +508,14 @@ final class JobProcessor {
             return
         }
         let existing = [ExistingItem(description: item.itemDescription, unitPriceCents: item.unitPriceCents, quantity: item.quantity)]
-        let request = ExtractionRequest(transcript: recording.transcript, existingItems: ExistingItem.numberedList(existing))
+        let request = ExtractionRequest(transcript: recording.transcript, existingItems: ExistingItem.numberedList(existing),
+                                        purpose: .correctItem, currentClient: job.client?.name, currentAddress: job.address)
         let result = try await ExtractionClient.extract(request, existing: existing)
         recording.notes = result.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if result.changes.contains(where: { $0.itemNumber == 1 && $0.remove }) {
+            context.delete(item)
+            return
+        }
         // Said as a correction to item 1 ("make it the living room").
         if let change = result.changes.first(where: { $0.itemNumber == 1 && !$0.remove }) {
             if let text = change.newDescription { item.itemDescription = text }
@@ -559,13 +600,20 @@ final class JobProcessor {
         // A known property settles the client too, even when the name was unclear or not said.
         if !protectedAddress, job.property == nil, let entry = PropertyCatalog.entry(forCode: result.property, in: catalog.map({ $0.entry })),
            let picked = catalog.first(where: { $0.entry.id == entry.id })?.property,
+           !picked.isGone, PropertyCatalog.allowsSuggestion(picked.address, for: job.address),
            job.client == nil || job.client?.id == picked.client?.id {
             place(job, at: picked)
             // Claude matched the place: use its address as listed, not the words as heard.
-            if result.jobAddress != nil || job.address.isEmpty { job.address = picked.address }
+            if result.jobAddress != nil || job.address.isEmpty {
+                job.address = AddressConfirming.keepingUnit(of: job.address, in: picked.address)
+            }
         }
         if job.client == nil && !clientSettled { resolveClient(for: job, spokenName: result.clientName) }
-        if job.property == nil { resolveProperty(for: job) }
+        if job.property == nil {
+            let complete = !protectedAddress && !recording.correctsAddress && !recording.isWritten
+                && (recording.guidedKind == .address || result.jobAddress != nil)
+            resolveProperty(for: job, completeAddress: complete)
+        }
         if let client = job.client {
             if client.email.isEmpty, let email = result.clientEmail { client.email = email }
             if client.phone.isEmpty, let phone = result.clientPhone { client.phone = phone }
@@ -638,22 +686,18 @@ final class JobProcessor {
     /// Finds which of the client's places the job was at, from its address. With no address, a
     /// client with just one place gets that one; otherwise the job screen asks.
     ///
-    /// A new address becomes a new property only when it was typed in (`addingNew`). Addresses
-    /// from recordings never do: speech-to-text mishears street names, and every misheard or
-    /// slightly different address used to become another copy of the same building, which then
-    /// stopped Claude from telling the places apart. Claude matches spoken addresses against the
-    /// known places instead (see `apply`).
-    func resolveProperty(for job: Job, addingNew: Bool = false) {
+    /// Draft jobs can use the catalog. Only sent invoices or explicit property setup expand it.
+    func resolveProperty(for job: Job, completeAddress: Bool = false) {
         guard job.property == nil, let client = job.client else { return }
         let places = client.properties.filter { !$0.isGone }
         if !job.address.trimmingCharacters(in: .whitespaces).isEmpty {
-            if let match = places.first(where: { AddressMatching.same($0.address, job.address) }) {
-                place(job, at: match)
-            } else if addingNew {
-                let property = ClientProperty(address: job.address)
-                context.insert(property)
-                property.client = client
-                place(job, at: property)
+            let addresses = places.map(\.address)
+            let matches = PropertyCatalog.matchingIndices(job.address, in: addresses)
+            if matches.count == 1, let index = matches.first {
+                if completeAddress, let full = PropertyCatalog.completion(job.address, in: addresses) {
+                    job.address = full
+                }
+                place(job, at: places[index])
             }
         } else if places.count == 1, let only = places.first {
             place(job, at: only)

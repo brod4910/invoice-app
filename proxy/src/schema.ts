@@ -17,6 +17,7 @@ export const ExtractionSchema = z.object({
   property: z.string().nullable(),
   items: z.array(
     z.object({
+      price_quote: z.string(),
       description: z.string(),
       quantity: z.number(),
       unit_price_cents: z.number().int().nullable(),
@@ -28,6 +29,7 @@ export const ExtractionSchema = z.object({
   notes: z.string().nullable(),
   changes: z.array(
     z.object({
+      price_quote: z.string(),
       item_number: z.number().int(),
       new_description: z.string().nullable(),
       new_quantity: z.number().nullable(),
@@ -41,6 +43,10 @@ export type Extraction = z.infer<typeof ExtractionSchema>;
 
 /** What the iOS app sends. */
 export const ExtractionRequestSchema = z.object({
+  purpose: z.enum(["work", "client", "address", "correctItem", "email", "shared"]).optional(),
+  spelling_hint: z.string().max(200).optional(),
+  current_client: z.string().max(500).optional(),
+  current_address: z.string().max(500).optional(),
   transcript: z.string().min(1).max(20_000),
   existing_items: z.array(z.string().max(500)).max(200).default([]),
   known_clients: z.array(z.string().max(200)).max(1000).default([]),

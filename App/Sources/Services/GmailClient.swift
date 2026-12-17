@@ -87,7 +87,7 @@ final class GmailClient {
         /// Still in Gmail drafts, not sent yet.
         case waiting
         /// Sent from Gmail, on this day.
-        case sent(Date)
+        case sent(Date, messageID: String)
         /// Gone from drafts and nothing was sent: it was deleted.
         case deleted
     }
@@ -104,8 +104,8 @@ final class GmailClient {
         let subject = "Invoice #\(String(format: "%04d", invoiceNumber))"
         if !threadID.isEmpty {
             let (status, json) = try await get("threads/\(threadID)?format=metadata&metadataHeaders=Subject", token: token)
-            if (200..<300).contains(status), let date = Self.sentDate(in: json?["messages"] as? [[String: Any]] ?? [], subject: subject) {
-                return .sent(date)
+            if (200..<300).contains(status), let sent = Self.sentMessage(in: json?["messages"] as? [[String: Any]] ?? [], subject: subject) {
+                return sent
             }
             if status != 404, !(200..<300).contains(status) { throw GmailError.failed(status) }
         }
@@ -122,21 +122,44 @@ final class GmailClient {
             let (status, message) = try await get("messages/\(id)?format=metadata&metadataHeaders=Subject", token: token)
             if (200..<300).contains(status), let message { found.append(message) }
         }
-        if let date = Self.sentDate(in: found, subject: subject) { return .sent(date) }
+        if let sent = Self.sentMessage(in: found, subject: subject) { return sent }
         return .deleted
     }
 
-    /// The earliest sent message whose subject starts with `subject`.
-    private static func sentDate(in messages: [[String: Any]], subject: String) -> Date? {
-        let dates: [Date] = messages.compactMap { message in
-            guard (message["labelIds"] as? [String] ?? []).contains("SENT") else { return nil }
+    private static func sentMessage(in messages: [[String: Any]], subject: String) -> SendState? {
+        let matches = messages.compactMap { message -> (Date, String)? in
+            guard let id = message["id"] as? String,
+                  (message["labelIds"] as? [String] ?? []).contains("SENT") else { return nil }
             let headers = (message["payload"] as? [String: Any])?["headers"] as? [[String: Any]] ?? []
             let title = headers.first { ($0["name"] as? String)?.lowercased() == "subject" }?["value"] as? String ?? ""
-            guard title.trimmingCharacters(in: .whitespaces).hasPrefix(subject) else { return nil }
+            guard let number = JobRecord.invoiceNumber(inInvoiceSubject: title.trimmingCharacters(in: .whitespaces)),
+                  number == JobRecord.invoiceNumber(inInvoiceSubject: subject) else { return nil }
             let millis = Double(message["internalDate"] as? String ?? "") ?? 0
-            return millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date()
+            return (millis > 0 ? Date(timeIntervalSince1970: millis / 1000) : Date(), id)
         }
-        return dates.min()
+        guard let match = matches.max(by: { $0.0 < $1.0 }) else { return nil }
+        return .sent(match.0, messageID: match.1)
+    }
+
+    /// Read only the matching sent invoice. Subject-only fallback hits are insufficient proof.
+    func trialCopy(_ entry: InvoiceTrial.Entry) async throws -> (recipients: [String], pdf: Data?)? {
+        guard let id = entry.messageID, !id.isEmpty, !entry.threadID.isEmpty,
+              entry.latest.contact.account == signedInEmail?.lowercased(),
+              let sentAt = entry.sentAt, sentAt >= entry.latest.date.addingTimeInterval(-2) else { return nil }
+        let token = try await accessToken()
+        let (status, message) = try await get("messages/\(id)?format=full", token: token)
+        guard status == 200, message?["threadId"] as? String == entry.threadID,
+              (message?["labelIds"] as? [String])?.contains("SENT") == true,
+              let payload = message?["payload"] as? [String: Any] else { return nil }
+        let part = try JSONDecoder().decode(GmailPart.self, from: JSONSerialization.data(withJSONObject: payload))
+        guard part.header("Subject") == entry.latest.subject, let recipients = part.trialRecipients else { return nil }
+        let files = part.invoicePDFs
+        guard files.count == 1, let body = files.first?.body else { return (recipients, nil) }
+        if let data = body.data, !data.isEmpty { return (recipients, MailText.base64URLData(data)) }
+        guard let attachment = body.attachmentId else { return (recipients, nil) }
+        let (code, json) = try await get("messages/\(id)/attachments/\(attachment)", token: token)
+        guard code == 200, let data = json?["data"] as? String else { return (recipients, nil) }
+        return (recipients, MailText.base64URLData(data))
     }
 
     private func accessToken() async throws -> String {
@@ -148,8 +171,27 @@ final class GmailClient {
         }
     }
 
+    func removeJobDrafts(_ links: [JobDraftDeletion.Link], protectedIDs: Set<String>,
+                         didRemove: (String) -> Void) async throws {
+        guard !links.isEmpty else { return }
+        guard let account = signedInEmail else { throw JobDraftDeletion.Failure.account }
+        let token = try await accessToken()
+        try await JobDraftDeletion.remove(links, protectedIDs: protectedIDs, account: account, didRemove: didRemove) { method, path in
+            guard self.signedInEmail == account else { throw JobDraftDeletion.Failure.account }
+            try Task.checkCancellation()
+            return try await self.request(method, path: path, token: token)
+        }
+    }
+
     private func get(_ path: String, token: String) async throws -> (Int, [String: Any]?) {
+        let (status, data) = try await request("GET", path: path, token: token)
+        return (status, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+    }
+
+    private func request(_ method: String, path: String, token: String) async throws -> (Int, Data) {
         var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/gmail/v1/users/me/\(path)")!)
+        request.httpMethod = method
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -157,7 +199,7 @@ final class GmailClient {
             signOut()
             throw GmailError.needsSignIn
         }
-        return (status, (try? JSONSerialization.jsonObject(with: data)) as? [String: Any])
+        return (status, data)
     }
 
     private func upload(method: String, path: String, mime: Data, token: String) async throws -> (Int, String?, String?) {

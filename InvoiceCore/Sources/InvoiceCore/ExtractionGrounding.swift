@@ -13,22 +13,25 @@ public enum ExtractionGrounding {
     public static func ground(_ result: ExtractionResult, transcript: String, checkItemWords: Bool = true,
                               checkNames: Bool = true) -> ExtractionResult {
         let words = Set(tokens(transcript))
-        let numbers = spokenNumbers(transcript)
+        let evidence = SpokenAmounts.Evidence(transcript)
         var out = result
 
         out.items = result.items.compactMap { item in
             let itemWords = tokens(item.description + " " + (item.details ?? ""))
-            if checkItemWords, !itemWords.contains(where: { isSaid($0, in: words) }) { return nil }
+            let hourlyLabor = itemWords == ["labor"] && !words.isDisjoint(with: ["hour", "hours", "hrs"])
+            if checkItemWords, !hourlyLabor, !itemWords.contains(where: { isSaid($0, in: words) }) { return nil }
             var kept = item
-            if let cents = item.unitPriceCents, !numbers.contains(Decimal(cents) / 100) {
+            if let cents = item.unitPriceCents, !evidence.supports(cents, quote: item.priceQuote) {
                 kept.unitPriceCents = nil
             }
-            if item.quantity != 1, !numbers.contains(Decimal(item.quantity)) {
+            if item.quantity <= 0 || (item.quantity != 1 && !evidence.quantities.contains(Decimal(item.quantity))) {
+                kept.unitPriceCents = nil
                 kept.quantity = 1
             }
             return kept
         }
 
+        reconcileTotals(&out, evidence: evidence)
         out.clientEmail = result.clientEmail.flatMap { email in
             let local = email.split(separator: "@").first.map(String.init) ?? ""
             return tokens(local).contains(where: { words.contains($0) }) ? email : nil
@@ -54,20 +57,22 @@ public enum ExtractionGrounding {
     /// corrected item, so "I meant living room" doesn't add a second line.
     public static func groundChanges(_ result: ExtractionResult, transcript: String, existing: [ExistingItem]) -> ExtractionResult {
         let words = Set(tokens(transcript))
-        let numbers = spokenNumbers(transcript)
+        guard !result.changes.isEmpty else { return result }
+        let evidence = SpokenAmounts.Evidence(transcript)
         let said = " " + tokensAllLengths(transcript).joined(separator: " ") + " "
         let removalSaid = removeCues.contains { said.contains(" " + tokensAllLengths($0).joined(separator: " ") + " ") }
 
+        var outNote: String?
         var seen = Set<Int>()
         var changes: [ItemChange] = []
         for raw in result.changes {
-            guard existing.indices.contains(raw.itemNumber - 1), !seen.contains(raw.itemNumber) else { continue }
+            guard raw.itemNumber > 0, existing.indices.contains(raw.itemNumber - 1), !seen.contains(raw.itemNumber) else { continue }
             let old = existing[raw.itemNumber - 1]
             var change = raw
-            if let cents = change.newUnitPriceCents, cents == old.unitPriceCents || !numbers.contains(Decimal(cents) / 100) {
+            if let cents = change.newUnitPriceCents, cents == old.unitPriceCents || !evidence.supports(cents, quote: change.priceQuote) {
                 change.newUnitPriceCents = nil
             }
-            if let qty = change.newQuantity, qty == old.quantity || !numbers.contains(Decimal(qty)) {
+            if let qty = change.newQuantity, qty == old.quantity || qty <= 0 || !evidence.quantities.contains(Decimal(qty)) {
                 change.newQuantity = nil
             }
             if let text = change.newDescription?.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -76,6 +81,22 @@ public enum ExtractionGrounding {
                 change.newDescription = (!text.isEmpty && added.contains { isSaid($0, in: words) }) ? text : nil
             }
             if change.remove && !removalSaid { change.remove = false }
+            if change.remove && existing.count == 1 {
+                let indirect = ["take it off", "take that off", "didn't do it", "did not do it", "delete it", "remove it"]
+                guard matchingItems(existing, transcript: transcript) == [1] ||
+                        indirect.contains(where: { transcript.lowercased().contains($0) }) else {
+                    outNote = "Check which item should be removed."
+                    continue
+                }
+            }
+            if existing.count > 1 && (change.remove || change.newUnitPriceCents != nil || change.newQuantity != nil) {
+                // Never choose a row for a bare "make that 250" or remove the wrong task.
+                let targets = matchingItems(existing, transcript: transcript)
+                guard targets == [raw.itemNumber] else {
+                    outNote = "Check which item should change."
+                    continue
+                }
+            }
             guard !change.isEmpty else { continue }
             seen.insert(raw.itemNumber)
             changes.append(change)
@@ -83,6 +104,7 @@ public enum ExtractionGrounding {
 
         var out = result
         out.changes = changes
+        if let outNote { out.notes = [out.notes, outNote].compactMap { $0 }.joined(separator: " ") }
         let correctedWords = changes.compactMap(\.newDescription).map { Set(tokens($0)) }
         if !correctedWords.isEmpty {
             out.items = result.items.filter { item in

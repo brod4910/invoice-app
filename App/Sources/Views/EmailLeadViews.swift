@@ -67,6 +67,7 @@ struct EmailLeadsSection: View {
     @Environment(JobProcessor.self) private var processor
     @Environment(\.modelContext) private var context
     @Query(sort: \Job.createdAt, order: .reverse) private var jobs: [Job]
+    @State private var expanded = false
     @State private var matchingLead: EmailLead?
     @State private var starting: String?
     @State private var askingAbout: EmailLead?
@@ -78,9 +79,20 @@ struct EmailLeadsSection: View {
 
     var body: some View {
         if !emailJobs.leads.isEmpty {
-            Text("New jobs from email").font(.title2.bold())
-                .padding(.top, 16)
-            ForEach(emailJobs.state.conversations.prefix(5)) { group in
+            let groups = emailJobs.state.conversations
+            Button { withAnimation { expanded.toggle() } } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "envelope.fill").foregroundStyle(Color.accentColor)
+                    Text("New jobs from email").font(.headline)
+                    Spacer()
+                    Text("\(groups.count)").font(.headline).foregroundStyle(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 3).background(Color.accentColor, in: Capsule())
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down").foregroundStyle(.secondary)
+                }.card()
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            ForEach(expanded ? groups : []) { group in
                 if group.others.isEmpty {
                     card(group.newest)
                 } else {

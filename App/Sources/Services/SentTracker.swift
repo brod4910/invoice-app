@@ -21,25 +21,34 @@ enum SentTracker {
 
         let invoices = ((try? context.fetch(FetchDescriptor<Invoice>())) ?? []).filter(\.isWaitingToSend)
         for invoice in invoices {
+            let draftID = invoice.gmailDraftID
+            let account = gmail.signedInEmail
+            guard invoice.linkedAccount.isEmpty || invoice.linkedAccount.lowercased() == account?.lowercased() else { continue }
             guard let state = try? await gmail.sendState(draftID: invoice.gmailDraftID, threadID: invoice.gmailThreadID,
                                                          invoiceNumber: invoice.number) else { continue }
-            apply(state, to: invoice)
+            guard invoice.modelContext != nil, !invoice.isDeleted, draftID == invoice.gmailDraftID, account == gmail.signedInEmail else { continue }
+            apply(state, to: invoice, account: account)
         }
 
         let monthly = ((try? context.fetch(FetchDescriptor<MonthlyInvoice>())) ?? []).filter(\.isWaitingToSend)
         for invoice in monthly {
+            let draftID = invoice.gmailDraftID
+            let account = gmail.signedInEmail
             guard let state = try? await gmail.sendState(draftID: invoice.gmailDraftID, threadID: invoice.gmailThreadID,
                                                          invoiceNumber: invoice.number) else { continue }
-            apply(state, to: invoice)
+            guard draftID == invoice.gmailDraftID, account == gmail.signedInEmail else { continue }
+            apply(state, to: invoice, account: account)
         }
         try? context.save()
+        await InvoiceTrialStore.shared.comparePending(gmail: gmail, context: context, retry: force)
     }
 
-    static func apply(_ state: GmailClient.SendState, to invoice: Invoice) {
+    static func apply(_ state: GmailClient.SendState, to invoice: Invoice, account: String?) {
+        InvoiceTrialStore.shared.observe(state, id: invoice.id, draftID: invoice.gmailDraftID, account: account)
         switch state {
         case .waiting:
             break
-        case .sent(let date):
+        case .sent(let date, _):
             invoice.sentAt = date
             invoice.job?.status = .invoiced
         case .deleted:
@@ -49,11 +58,12 @@ enum SentTracker {
         }
     }
 
-    static func apply(_ state: GmailClient.SendState, to invoice: MonthlyInvoice) {
+    static func apply(_ state: GmailClient.SendState, to invoice: MonthlyInvoice, account: String?) {
+        InvoiceTrialStore.shared.observe(state, id: invoice.id, draftID: invoice.gmailDraftID, account: account)
         switch state {
         case .waiting:
             break
-        case .sent(let date):
+        case .sent(let date, _):
             invoice.sent = true
             invoice.sentAt = date
         case .deleted:

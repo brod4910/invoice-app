@@ -52,7 +52,7 @@ enum GmailRestore {
                 }
             }
             let recipients = (invoiceDraft?.to ?? sentTo).filter { !skip.contains($0.lowercased()) }
-            rebuild(found.record, recordDraftID: found.draftID, invoiceDraftID: invoiceDraft?.draftID ?? "",
+            rebuild(found.record, account: ownEmail ?? "", recordDraftID: found.draftID, invoiceDraftID: invoiceDraft?.draftID ?? "",
                     sentAt: invoiceDraft == nil ? sentAt : nil, recipients: recipients,
                     updated: invoiceDraft?.updated ?? Date(), context: context)
             outcome.restored += 1
@@ -66,7 +66,7 @@ enum GmailRestore {
         return outcome
     }
 
-    private static func rebuild(_ record: JobRecord, recordDraftID: String, invoiceDraftID: String, sentAt: Date?,
+    private static func rebuild(_ record: JobRecord, account: String, recordDraftID: String, invoiceDraftID: String, sentAt: Date?,
                                 recipients: [String], updated: Date, context: ModelContext) {
         let job = Job(jobDate: record.jobDate)
         context.insert(job)
@@ -105,6 +105,7 @@ enum GmailRestore {
         context.insert(invoice)
         invoice.job = job
         invoice.recordDraftID = recordDraftID
+        invoice.draftAccount = account
         invoice.updatedAt = updated
         invoice.fingerprint = InvoiceBuilder.fingerprint(for: job)
         invoice.sentAt = sentAt

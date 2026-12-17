@@ -36,15 +36,30 @@ public enum GuidedAnswer {
         guard !text.isEmpty else { return nil }
         switch kind {
         case .client: return SpokenFields.capitalizeWords(SpokenFields.limitWords(text, 8))
-        case .address: return SpokenFields.limitWords(text, 15)
+        case .address: return SpokenFields.limitWords(finalAddress(in: text) ?? text, 15)
         }
     }
 
     private static let correctionPhrases = ["change the address to", "change address to", "the correct address is",
                                             "the address is actually", "the address should be"]
 
+    /// Restrict informal corrections to address-shaped answers. "Actually 152"
+    /// alone can be a price outside the dedicated address step.
+    private static func finalAddress(in text: String) -> String? {
+        let marker = #"(?i)\b(?:no(?: wait)?|actually|i mean(?:t)?)\b[,.…\s]+"#
+        guard let split = text.range(of: marker, options: [.regularExpression, .backwards]) else { return nil }
+        let first = text[..<split.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: " ,.…"))
+        let last = text[split.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " ,.?!"))
+        if first.isEmpty, AddressConfirming.unit(in: last) == last { return last }
+        let street = #"(?i)^\d+\s+[\p{L}\d .'-]+\s+(?:street|st|avenue|ave|boulevard|blvd|drive|dr|way|road|rd|lane|ln|court|ct)$"#
+        guard first.range(of: street, options: .regularExpression) != nil,
+              last.range(of: street, options: .regularExpression) != nil else { return nil }
+        return last
+    }
+
     /// In a general job recording only an explicit correction can replace a saved address.
     public static func requestedAddressChange(in text: String) -> String? {
+        if let corrected = finalAddress(in: text) { return corrected }
         guard correctionPhrases.contains(where: { text.lowercased().hasPrefix($0 + " ") }),
               let answer = value(.address, from: text) else { return nil }
         // Leave any following work or prices for normal item extraction.
@@ -55,6 +70,7 @@ public enum GuidedAnswer {
 
     /// Keep the rest of the address when only the house number or unit was repeated.
     public static func correctedAddress(_ answer: String, previous: String) -> String {
+        let answer = answer.replacingOccurrences(of: #"(?i)^(?:it['’]s |it is )?(?:actually |no,? )(?=\d+\b)"#, with: "", options: .regularExpression)
         if answer.allSatisfy(\.isNumber), !answer.isEmpty,
            let number = previous.range(of: #"^\d+\b"#, options: .regularExpression) {
             return previous.replacingCharacters(in: number, with: answer)

@@ -48,6 +48,63 @@ public enum PropertyCatalog {
         return entries.filter { AddressMatching.same($0.address, address) }
     }
 
+    /// Compare only properties belonging to the selected client. A short street address
+    /// can match several cities or units, so never settle a tie by list order.
+    public static func matchingIndices(_ address: String, in saved: [String]) -> [Int] {
+        let key = propertyKey(address)
+        guard !key.isEmpty else { return [] }
+        let keys = saved.map(propertyKey)
+        let exact = keys.indices.filter { keys[$0] == key }
+        if !exact.isEmpty { return exact }
+        return keys.indices.filter { index in
+            let other = keys[index]
+            guard AddressMatching.same(key, other) else { return false }
+            // Don't assume a unit that wasn't spoken.
+            return !other.split(separator: " ").contains("unit") || key.split(separator: " ").contains("unit")
+        }
+    }
+
+    private static func propertyKey(_ value: String) -> String {
+        AddressMatching.normalize(value.replacingOccurrences(of: "#", with: " unit "))
+            .replacingOccurrences(of: "unit unit ", with: "unit ")
+    }
+
+    /// A similar-sounding street can be useful, but an explicit number takes precedence.
+    public static func allowsSuggestion(_ saved: String, for spoken: String) -> Bool {
+        let heard = propertyKey(spoken).split(separator: " ")
+        let proposed = propertyKey(saved).split(separator: " ")
+        guard !proposed.isEmpty else { return false }
+        if let number = heard.first, number.first?.isNumber == true, number != proposed.first { return false }
+        if let unit = proposed.firstIndex(of: "unit") {
+            guard let said = heard.firstIndex(of: "unit"), said + 1 < heard.count, unit + 1 < proposed.count,
+                  heard[said + 1] == proposed[unit + 1] else { return false }
+        }
+        return true
+    }
+
+    /// Complete only a unique prefix. Never drop a spoken unit or a more detailed address.
+    public static func completion(_ address: String, in saved: [String]) -> String? {
+        let matches = matchingIndices(address, in: saved)
+        guard matches.count == 1, let index = matches.first,
+              propertyKey(saved[index]).hasPrefix(propertyKey(address) + " ") else { return nil }
+        return saved[index]
+    }
+
+    /// Present past job addresses for confirmation without using them as trusted properties.
+    public static func unsaved(_ addresses: [String], saved: [String]) -> [String] {
+        var result: [String] = []
+        for raw in addresses {
+            let address = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !propertyKey(address).isEmpty, matchingIndices(address, in: saved).isEmpty else { continue }
+            if let index = result.firstIndex(where: { propertyKey($0) == propertyKey(address) }) {
+                if address.count > result[index].count { result[index] = address }
+            } else {
+                result.append(address)
+            }
+        }
+        return result
+    }
+
     /// Comparison form of a unit name: "Unit #2B", "apt 2b" and "2B" are all "2b".
     public static func unitKey(_ label: String) -> String {
         let words = ClientMatching.normalize(label).split(separator: " ").map(String.init)

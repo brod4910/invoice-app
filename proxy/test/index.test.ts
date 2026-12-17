@@ -2,7 +2,7 @@ import { buildEmailsMessage, type EmailReader, type EmailsRequest } from "../src
 import { buildNotesMessage, type NotesRequest, type NotesTidier } from "../src/notes";
 import { describe, expect, it } from "vitest";
 import { handleRequest, HttpError, type Env, type Extractor } from "../src/index";
-import { buildUserMessage } from "../src/prompt";
+import { buildUserMessage, SYSTEM_PROMPT } from "../src/prompt";
 import { buildMatchMessage, type Matcher } from "../src/match";
 import { ExtractionSchema } from "../src/schema";
 
@@ -16,7 +16,7 @@ const sample = {
   job_title: "Fence repair",
   address_candidates: ["12 Oak St, Los Angeles, CA"],
   property: null,
-  items: [{ description: "Replace fence boards", quantity: 12, unit_price_cents: 1500, details: "Cedar", unit: null }],
+  items: [{ description: "Replace fence boards", quantity: 12, unit_price_cents: 1500, price_quote: "$15 each", details: "Cedar", unit: null }],
   notes: null,
   changes: [],
 };
@@ -36,6 +36,18 @@ describe("handleRequest", () => {
     const res = await handleRequest(req({ transcript: "fixed the fence" }), env, fakeExtract);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(sample);
+  });
+
+  it("keeps hourly billing out of apartment headings while preserving actual units", async () => {
+    const items = ["hour", "Hrs", "per hour", "each", "2B", "Apartment 250", null].map(unit => ({
+      ...sample.items[0], quantity: 3, unit_price_cents: 8000, price_quote: "three hours at eighty dollars", unit,
+    }));
+    const res = await handleRequest(req({ transcript: "three hours at eighty dollars" }), env,
+      async () => ({ ...sample, items }));
+    const body = ExtractionSchema.parse(await res.json());
+    expect(body.items.map(item => item.unit)).toEqual([null, null, null, null, "2B", "Apartment 250", null]);
+    expect(body.items[0].quantity).toBe(3);
+    expect(body.items[0].unit_price_cents).toBe(8000);
   });
 
   it("rejects a wrong token", async () => {
@@ -76,10 +88,36 @@ describe("handleRequest", () => {
 });
 
 describe("schema and prompt", () => {
+  it("keeps correction context out of the spoken evidence", async () => {
+    const response = await handleRequest(req({
+      purpose: "correctItem", current_client: "Earl Hyman", current_address: "125 Oak Street, Unit 2B",
+      transcript: "Make that two fifty", existing_items: ["1. Paint ($300)"],
+    }), env, async request => {
+      const prompt = buildUserMessage(request);
+      expect(prompt).toContain('"purpose":"correctItem"');
+      expect(prompt).toContain("Earl Hyman");
+      expect(prompt).toContain("125 Oak Street, Unit 2B");
+      expect(prompt.split("<transcript>")[1].trim()).toBe("Make that two fifty\n</transcript>");
+      return sample;
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("carries exact evidence for charges and corrections", () => {
+    const parsed = ExtractionSchema.parse({
+      ...sample, changes: [{ item_number: 1, new_description: null, new_quantity: null,
+        new_unit_price_cents: 25000, price_quote: "two fifty", remove: false }],
+    });
+    expect(parsed.items[0].price_quote).toBe("$15 each");
+    expect(parsed.changes[0].price_quote).toBe("two fifty");
+    expect(SYSTEM_PROMPT).toContain("Return empty items and changes");
+    expect(SYSTEM_PROMPT).not.toContain("put it on the most likely item");
+  });
+
   it("accepts a null price", () => {
     const parsed = ExtractionSchema.parse({
       ...sample,
-      items: [{ description: "Haul debris", quantity: 1, unit_price_cents: null, details: null, unit: null }],
+      items: [{ description: "Haul debris", quantity: 1, unit_price_cents: null, price_quote: "", details: null, unit: null }],
     });
     expect(parsed.items[0].unit_price_cents).toBeNull();
   });
@@ -88,7 +126,7 @@ describe("schema and prompt", () => {
     const parsed = ExtractionSchema.parse({
       ...sample,
       property: "P2",
-      items: [{ description: "Replace faucet", quantity: 1, unit_price_cents: 12000, details: null, unit: "2B" }],
+      items: [{ description: "Replace faucet", quantity: 1, unit_price_cents: 12000, price_quote: "$120", details: null, unit: "2B" }],
     });
     expect(parsed.property).toBe("P2");
     expect(parsed.items[0].unit).toBe("2B");
@@ -98,7 +136,7 @@ describe("schema and prompt", () => {
     const parsed = ExtractionSchema.parse({
       ...sample,
       items: [],
-      changes: [{ item_number: 1, new_description: "Paint living room and clean floor", new_quantity: null, new_unit_price_cents: null, remove: false }],
+      changes: [{ item_number: 1, new_description: "Paint living room and clean floor", new_quantity: null, new_unit_price_cents: null, price_quote: "", remove: false }],
     });
     expect(parsed.changes[0].item_number).toBe(1);
   });

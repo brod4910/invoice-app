@@ -197,12 +197,16 @@ enum MonthlyInvoiceBuilder {
     static func saveToGmail(property: ClientProperty, month: Date, gmail: GmailClient, context: ModelContext) async throws -> String {
         if !gmail.isSignedIn { try await gmail.signIn() }
         let existing = property.invoice(for: month)
+        let account = gmail.signedInEmail ?? ""
+        let trialID = existing?.id ?? UUID()
+        var uncertain = false
         // A sent invoice must never come back as a second draft with the monthly charges on it again.
         if let existing, existing.isWaitingToSend {
             let state = try await gmail.sendState(draftID: existing.gmailDraftID, threadID: existing.gmailThreadID,
                                                   invoiceNumber: existing.number)
             // Deleted without sending: it's made again below, with the same number.
-            SentTracker.apply(state, to: existing)
+            SentTracker.apply(state, to: existing, account: account)
+            if state == .deleted { uncertain = true }
             try? context.save()
         }
         if let existing, existing.sent {
@@ -214,7 +218,15 @@ enum MonthlyInvoiceBuilder {
         let doc = document(property: property, month: month, jobs: included, number: invoiceNumber)
         let to = property.client?.email
         let pdf = MIMEMessage.Attachment(filename: doc.pdfFilename, mimeType: "application/pdf", data: InvoicePDF.make(doc))
-        let (photos, links) = try await InvoiceBuilder.mediaFor(included.flatMap(\.sortedMedia), doc: doc, context: context)
+        let original = fingerprint(property: property, month: month, jobs: included)
+        let media = included.flatMap(\.sortedMedia)
+        let (photos, links) = try await InvoiceBuilder.mediaFor(media, doc: doc, context: context)
+        let snapshot = InvoiceTrialStore.shared.snapshot(
+            doc: doc, client: property.client, account: account, recipients: to.map { [$0] } ?? [],
+            jobs: included, property: property, invoiceID: trialID, sent: false,
+            uncertain: uncertain || original != fingerprint(property: property, month: month, jobs: included),
+            media: media, photos: photos, links: links, pdf: pdf.data,
+            otherWarnings: !warnings(property: property, month: month, jobs: included).isEmpty, context: context)
 
         let result = try await gmail.saveDraft(
             replacing: existing?.gmailDraftID,
@@ -230,6 +242,7 @@ enum MonthlyInvoiceBuilder {
             invoice = existing
         } else {
             invoice = MonthlyInvoice(month: month)
+            invoice.id = trialID
             context.insert(invoice)
             invoice.property = property
         }
@@ -246,9 +259,11 @@ enum MonthlyInvoiceBuilder {
             job.monthlyInvoice = invoice
             job.status = .invoiced
         }
-        invoice.fingerprint = fingerprint(property: property, month: month, jobs: included)
+        invoice.fingerprint = original
         invoice.updatedAt = Date()
         try? context.save()
+
+        InvoiceTrialStore.shared.record(snapshot, id: invoice.id, monthly: true, result: result)
 
         // The private record of everything said, never to the client. Tried again on the next update if it fails.
         let jobRecord = record(property: property, month: month, jobs: included, number: invoiceNumber)

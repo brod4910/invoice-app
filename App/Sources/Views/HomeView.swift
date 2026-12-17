@@ -52,7 +52,7 @@ struct HomeView: View {
                                 }
                         }
                         Button { navigator.open(.allJobs) } label: {
-                            Label("See all open jobs", systemImage: "list.bullet").actionLabel()
+                            Label("All open jobs", systemImage: "list.bullet").actionLabel()
                         }
                         .buttonStyle(.glass)
                         .padding(.top, 4)
@@ -78,10 +78,7 @@ struct HomeView: View {
             .scrollContentBackground(.hidden)
             .background(Color(.systemGroupedBackground))
             .sheet(item: $deletingJob) { job in
-                DeleteConfirmView.forJob(job) {
-                    context.delete(job)
-                    try? context.save()
-                }
+                DeleteConfirmView.forJob(job)
             }
             .navigationTitle("Jobs")
             .routeDestinations()
@@ -133,7 +130,7 @@ struct RecordButton: View {
             VStack(spacing: 14) {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 44, weight: .semibold))
-                    .frame(width: 96, height: 96)
+                    .frame(width: 80, height: 80)
                     .background(.white.opacity(0.18), in: Circle())
                 Text(title).font(.largeTitle.bold())
                 Text("Tap, then talk through the job")
@@ -143,7 +140,7 @@ struct RecordButton: View {
             .multilineTextAlignment(.center)
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 36)
+            .padding(.vertical, 24)
             .padding(.horizontal, 16)
             // Red is kept for recording only, as everywhere on iPhone.
             .background(
@@ -201,7 +198,7 @@ struct JobCard: View {
     }
 
     private var total: some View {
-        Text(Money.format(cents: job.totalCents))
+        Text(Money.format(cents: job.totalCents) + (job.hasMissingPrices ? " so far" : ""))
             .font(.title3.bold())
             .monospacedDigit()
     }
@@ -227,8 +224,10 @@ struct StatusBadge: View {
         } else if job.isProcessing {
             return ("Working on it…", "hourglass", .secondary)
         } else if job.recordings.contains(where: { $0.state == .failed }) {
-            return ("Couldn't finish. Open to fix", "exclamationmark.triangle.fill", .orange)
+            return ("Tap to fix", "exclamationmark.triangle.fill", .orange)
         }
+        if job.hasMissingPrices { return ("Missing a price", "exclamationmark.circle.fill", .orange) }
+        if job.needsAddressCheck { return ("Check address", "mappin.circle.fill", .orange) }
         // Whether the invoice was actually sent, as Gmail shows it.
         if let invoice = job.latestInvoice {
             if invoice.isSent {
@@ -239,17 +238,17 @@ struct StatusBadge: View {
             if invoice.isWaitingToSend {
                 return InvoiceBuilder.draftIsOutOfDate(job)
                     ? ("Invoice needs updating", "envelope.badge", Color.orange)
-                    : ("In Gmail drafts. Not sent yet", "envelope.fill", Color.blue)
+                    : ("In Gmail drafts · Not sent", "envelope.fill", Color.blue)
             }
             if job.status != .draft { return ("Not sent", "envelope.open", Color.orange) }
         }
         if let monthly = job.monthlyInvoice {
             if monthly.sent { return (SentLabel.text(monthly.sentAt), "checkmark.circle.fill", Color.green) }
-            if monthly.isWaitingToSend { return ("In Gmail drafts. Not sent yet", "envelope.fill", Color.blue) }
+            if monthly.isWaitingToSend { return ("In Gmail drafts · Not sent", "envelope.fill", Color.blue) }
         }
         switch job.status {
         case .draft: return (job.status.label, "pencil", .orange)
-        case .ready: return (job.status.label, "checkmark", .green)
+        case .ready: return ("Ready to review", "doc.text", .blue)
         case .invoiced: return (job.status.label, "envelope.fill", .green)
         }
     }

@@ -79,7 +79,8 @@ public enum AddressConfirming {
 
     /// The unit as said ("Apt 4", "Unit 2B", "#3"), so it isn't lost when the address is replaced.
     public static func unit(in address: String) -> String? {
-        let line = streetLine(address)
+        // The unit may be on its own line or after the street's comma.
+        let line = address
         let pattern = #"(?i)(?:\b(?:apt|apartment|unit|suite|ste)\b\.?|#)\s*[A-Za-z0-9-]+"#
         guard let range = line.range(of: pattern, options: .regularExpression) else { return nil }
         return String(line[range]).trimmingCharacters(in: .whitespaces)
@@ -104,7 +105,9 @@ public enum AddressConfirming {
         let parts = address.split(whereSeparator: { $0 == "," || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard parts.count >= 2 else { return nil }
-        let city = ClientMatching.normalize(parts[1])
+        let cityIndex = unit(in: parts[1]) == parts[1] ? 2 : 1
+        guard parts.indices.contains(cityIndex) else { return nil }
+        let city = ClientMatching.normalize(parts[cityIndex])
         return city.isEmpty || city.first?.isNumber == true ? nil : city
     }
 

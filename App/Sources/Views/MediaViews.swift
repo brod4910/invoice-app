@@ -7,28 +7,28 @@ import SwiftUI
 struct AddMediaButtons: View {
     let job: Job
     @Environment(\.modelContext) private var context
+    @State private var showChoices = false
+    @State private var showLibrary = false
     @State private var showCamera = false
     @State private var picked: [PhotosPickerItem] = []
     @State private var importing = false
 
     var body: some View {
-        AdaptiveStack {
-            if CameraPicker.isAvailable {
-                ActionButton(title: "Camera", systemImage: "camera.fill") { showCamera = true }
-            }
-            PhotosPicker(selection: $picked, maxSelectionCount: 20, matching: .any(of: [.images, .videos])) {
-                Group {
-                    if importing {
-                        ProgressView()
-                    } else {
-                        Label("Photos", systemImage: "photo.on.rectangle")
-                    }
-                }
-                .actionLabel()
-            }
-            .buttonStyle(.glass)
-            .disabled(importing)
+        Button {
+            if CameraPicker.isAvailable { showChoices = true } else { showLibrary = true }
+        } label: {
+            Label(importing ? "Adding photos and videos…" : "Add photos or videos", systemImage: "camera")
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
+        .buttonStyle(.borderless)
+        .disabled(importing)
+        .confirmationDialog("Add photos or videos", isPresented: $showChoices) {
+            Button("Take a photo or video") { showCamera = true }
+            Button("Choose from Photos") { showLibrary = true }
+            Button("Cancel", role: .cancel) {}
+        }
+        .photosPicker(isPresented: $showLibrary, selection: $picked, maxSelectionCount: 20,
+                      matching: .any(of: [.images, .videos]))
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
             importing = true

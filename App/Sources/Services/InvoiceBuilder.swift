@@ -5,6 +5,38 @@ import SwiftData
 /// Turns a job into an invoice document, and records the draft once Gmail accepts it.
 @MainActor
 enum InvoiceBuilder {
+    private static var busyJobs = Set<UUID>()
+
+    static func deleteJob(_ job: Job, gmail: GmailClient, context: ModelContext) async throws {
+        let id = job.id
+        guard !job.isGone, busyJobs.insert(id).inserted else { throw JobDraftDeletion.Failure.busy }
+        defer { busyJobs.remove(id) }
+
+        let links = job.invoices.flatMap(\.draftLinks)
+        if !links.isEmpty {
+            // A link reused by another job or a shared monthly bill is never safe to remove.
+            let others = try context.fetch(FetchDescriptor<Invoice>()).filter { $0.job?.id != id }
+            let monthly = try context.fetch(FetchDescriptor<MonthlyInvoice>())
+            var protected = Set(others.flatMap { [$0.gmailDraftID, $0.recordDraftID] })
+            protected.formUnion(monthly.flatMap { [$0.gmailDraftID, $0.recordDraftID] })
+            protected.formUnion(job.invoices.filter(\.isSent).map(\.gmailDraftID))
+            let account = gmail.signedInEmail
+            let invoices = job.invoices.filter(\.isWaitingToSend).map { ($0.gmailDraftID, $0.id) }
+            try await gmail.removeJobDrafts(links, protectedIDs: protected) { removed in
+                if let (_, invoiceID) = invoices.first(where: { $0.0 == removed }) {
+                    InvoiceTrialStore.shared.observe(.deleted, id: invoiceID, draftID: removed, account: account)
+                }
+            }
+        }
+        try context.save()
+        context.delete(job)
+        do { try context.save() }
+        catch {
+            context.rollback()
+            throw error
+        }
+    }
+
     static func document(for job: Job, number: Int) -> InvoiceDocument {
         InvoiceDocument(
             number: number,
@@ -69,15 +101,26 @@ enum InvoiceBuilder {
     }
 
     /// Puts the invoice in Gmail drafts, overwriting this job's earlier draft if there is one.
-    /// Returns a message to show.
-    static func saveToGmail(job: Job, gmail: GmailClient, context: ModelContext) async throws -> String {
+    /// Only show a separate alert for a correction or a missing draft.
+    static func saveToGmail(job: Job, gmail: GmailClient, context: ModelContext) async throws -> String? {
+        let id = job.id
+        guard !job.isGone, busyJobs.insert(id).inserted else { throw JobDraftDeletion.Failure.busy }
+        defer { busyJobs.remove(id) }
         if !gmail.isSignedIn { try await gmail.signIn() }
         let existing = job.latestInvoice
+        let account = gmail.signedInEmail ?? ""
+        if let existing, !existing.linkedAccount.isEmpty, existing.linkedAccount.lowercased() != account.lowercased() {
+            throw JobDraftDeletion.Failure.account
+        }
+        let trialID = existing?.id ?? UUID()
+        var uncertain = false
         // Before writing over the draft, see if it was sent or deleted in Gmail meanwhile.
-        if let existing, existing.isWaitingToSend,
-           let state = try? await gmail.sendState(draftID: existing.gmailDraftID, threadID: existing.gmailThreadID,
-                                                  invoiceNumber: existing.number) {
-            SentTracker.apply(state, to: existing)
+        if let existing, existing.isWaitingToSend {
+            if let state = try? await gmail.sendState(draftID: existing.gmailDraftID, threadID: existing.gmailThreadID,
+                                                     invoiceNumber: existing.number) {
+                SentTracker.apply(state, to: existing, account: account)
+                if state == .deleted { uncertain = true }
+            } else { uncertain = true }
         }
         let wasSent = existing?.sentAt
         let number = existing?.number ?? BusinessSettings.nextInvoiceNumber
@@ -87,7 +130,14 @@ enum InvoiceBuilder {
         let to = recipients.isEmpty ? nil : recipients.joined(separator: ", ")
         let pdf = MIMEMessage.Attachment(filename: doc.pdfFilename, mimeType: "application/pdf", data: InvoicePDF.make(doc))
 
-        let (photos, links) = try await mediaFor(job.sortedMedia, doc: doc, context: context)
+        let original = fingerprint(for: job)
+        let media = job.sortedMedia
+        let (photos, links) = try await mediaFor(media, doc: doc, context: context)
+        let snapshot = InvoiceTrialStore.shared.snapshot(
+            doc: doc, client: job.client, account: account, recipients: recipients, jobs: [job], property: job.property,
+            invoiceID: trialID, sent: wasSent != nil, uncertain: uncertain || original != fingerprint(for: job),
+            media: media, photos: photos, links: links, pdf: pdf.data,
+            otherWarnings: job.needsClientChoice || job.needsPropertyChoice, context: context)
         let attachments = [pdf] + photos
 
         let result = try await gmail.saveDraft(
@@ -104,20 +154,24 @@ enum InvoiceBuilder {
             invoice = existing
         } else {
             invoice = Invoice(number: number, sentTo: "", gmailDraftID: "", totalCents: 0)
+            invoice.id = trialID
             context.insert(invoice)
             invoice.job = job
             BusinessSettings.nextInvoiceNumber = number + 1
         }
+        invoice.draftAccount = account
         invoice.gmailDraftID = result.id
         invoice.gmailThreadID = result.threadID
         // A corrected copy waits in drafts until it's sent too.
         invoice.sentAt = nil
         invoice.sentTo = to ?? ""
         invoice.totalCents = doc.totalCents
-        invoice.fingerprint = fingerprint(for: job)
+        invoice.fingerprint = original
         invoice.updatedAt = Date()
         job.status = .invoiced
         try? context.save()
+
+        InvoiceTrialStore.shared.record(snapshot, id: invoice.id, monthly: false, result: result)
 
         // The private job record goes in a second draft, never to the client. If it fails,
         // the invoice draft is still fine; it's tried again on the next update.
@@ -131,20 +185,17 @@ enum InvoiceBuilder {
             text: record.plainText()
         ) {
             invoice.recordDraftID = saved.id
+            invoice.recordThreadID = saved.threadID
             try? context.save()
         }
 
         if let wasSent {
             return "Invoice #\(String(format: "%04d", number)) was sent on \(wasSent.formatted(.dateTime.month(.abbreviated).day())). A corrected copy is now in your Gmail drafts. Check it in Gmail and press Send."
         }
-        switch result {
-        case .updated:
-            return "Your Gmail draft has been updated with the latest items. Open Gmail, check it, and press Send. The job record draft was updated too."
-        case .created(_, _, let replacedMissing):
-            return replacedMissing
-                ? "The earlier draft was already sent or deleted in Gmail, so a new draft was made. Check Gmail before sending it."
-                : "The invoice is in your Gmail drafts, with a second draft holding everything you said. Open Gmail, check the invoice, and press Send."
+        if case .created(_, _, true) = result {
+            return "The earlier draft was already sent or deleted in Gmail, so a new draft was made. Check Gmail before sending it."
         }
+        return nil
     }
 
     /// Photos ride along as attachments while they fit in Gmail's 25 MB. Videos, and any
@@ -203,5 +254,19 @@ enum InvoiceBuilder {
         if job.items.isEmpty { out.append("There are no items on this job.") }
         if job.hasMissingPrices { out.append("Some items don't have a price. They'll show on the invoice with no price.") }
         return out
+    }
+}
+
+extension Invoice {
+    @MainActor var draftLinks: [JobDraftDeletion.Link] {
+        return JobDraftDeletion.Link.links(number: number, sent: isSent, invoiceID: gmailDraftID,
+                                     thread: gmailThreadID, recordID: recordDraftID,
+                                     recordThread: recordThreadID, account: linkedAccount)
+    }
+
+    /// Older builds only recorded the account in the local safety trial.
+    @MainActor var linkedAccount: String {
+        if !draftAccount.isEmpty { return draftAccount }
+        return InvoiceTrialStore.shared.trial.entries.first { $0.id == id && !$0.monthly }?.latest.contact.account ?? ""
     }
 }
